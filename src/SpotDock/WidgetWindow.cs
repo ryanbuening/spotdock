@@ -35,6 +35,7 @@ internal sealed partial class WidgetWindow
     private const uint IDM_AUTOSTART = 1004;
     private const uint IDM_UPDATE = 1006;
     private const uint IDM_EXIT = 1007;
+    private const uint IDM_ADAPTIVE_COLORS = 1008;
     private const uint IDM_BRIGHTNESS_BASE = 2000;
     private static readonly int[] BrightnessPresets = { 20, 30, 40, 50, 60, 75, 90, 100 };
 
@@ -212,6 +213,20 @@ internal sealed partial class WidgetWindow
     private bool _artFadeFromEmpty;
     private long _artAnimStartMs;
     private const double ArtFadeMs = 250;
+
+    // Adaptive album-art colors
+    private RgbColor? _rawAccent;
+    private RgbColor _accentRestCur, _accentRestFrom, _accentRestTarget;
+    private RgbColor _accentHoverCur, _accentHoverFrom, _accentHoverTarget;
+    private RgbColor _accentWashCur, _accentWashFrom, _accentWashTarget;
+    private float _accentStrength, _accentStrengthFrom, _accentStrengthTarget;
+    private bool _accentAnimating;
+    private long _accentAnimStartMs;
+    private const double AccentFadeMs = 300;
+    private float _washPlayFactor = 1f, _washPlayFrom = 1f, _washPlayTarget = 1f;
+    private bool _washPlayAnimating;
+    private long _washPlayStartMs;
+    private const double WashPlayFadeMs = 260;
 
     // Like & Next pop scale
     private float _likeScale = 1f;
@@ -400,8 +415,10 @@ internal sealed partial class WidgetWindow
         if (!_settings.ShowArt)
         {
             SetAlbumArt(IntPtr.Zero);
-            _media.ClearArtCache();
+            if (!_settings.AdaptiveColors)
+                _media.ClearArtCache();
         }
+        UpdateAdaptiveTarget(animate: true);
         ApplyOpacity(animate: false);
         RecalcSize(updateWindow: true);
         InvalidateRender();
@@ -509,6 +526,8 @@ internal sealed partial class WidgetWindow
                 _liked = null;
                 SetCanLike(false);
                 SetAlbumArt(IntPtr.Zero);
+                _rawAccent = null;
+                UpdateAdaptiveTarget(animate: false);
                 _duration = TimeSpan.Zero;
                 UpdateMarquee();
                 InvalidateRender();
@@ -536,6 +555,7 @@ internal sealed partial class WidgetWindow
                     _basePositionAt = posAt;
                 }
                 _isPlayingUi = track.IsPlaying;
+                UpdateWashPlayTarget(animate: true);
             }
             UpdateProgressUi();
 
@@ -593,7 +613,8 @@ internal sealed partial class WidgetWindow
             _liked = liked;
             InvalidateRender();
 
-            if (_settings.ShowArt && (keyChanged || _artDirty))
+            bool needArt = _settings.ShowArt || _settings.AdaptiveColors;
+            if (needArt && (keyChanged || _artDirty))
             {
                 _lastTrackKey = key;
                 _artDirty = false;
@@ -602,22 +623,33 @@ internal sealed partial class WidgetWindow
                 catch (TimeoutException) { }
                 if (_closed) return;
 
-                IntPtr bmp = IntPtr.Zero;
+                (uint Width, uint Height, byte[] Pixels, RgbColor? Accent)? decoded = null;
                 if (bytes != null)
                 {
                     double dpi = _dpiScale;
-                    var decoded = await Task.Run(() => D2DRenderer.DecodeArtPixels(bytes, dpi));
+                    decoded = await Task.Run(() =>
+                    {
+                        var px = D2DRenderer.DecodeArtPixels(bytes, dpi);
+                        if (px is not { } d) return ((uint Width, uint Height, byte[] Pixels, RgbColor? Accent)?)null;
+                        var accent = AlbumAccentExtractor.ExtractVibrantAccent(d.Pixels, (int)d.Width, (int)d.Height);
+                        return (d.Width, d.Height, d.Pixels, accent);
+                    });
                     if (_closed) return;
+                }
+
+                if (_settings.ShowArt && !_closed)
+                {
+                    IntPtr bmp = IntPtr.Zero;
                     if (decoded is { } d)
                     {
                         try { bmp = D2DRenderer.Shared.CreateArtBitmap(d.Width, d.Height, d.Pixels); }
                         catch { bmp = IntPtr.Zero; }
                     }
-                }
-                if (_settings.ShowArt && !_closed)
                     SetAlbumArt(bmp);
-                else if (bmp != IntPtr.Zero)
-                    D2DRenderer.ReleaseBitmap(bmp);
+                }
+
+                _rawAccent = decoded?.Accent;
+                UpdateAdaptiveTarget(animate: true);
             }
             else if (keyChanged)
             {
@@ -695,6 +727,7 @@ internal sealed partial class WidgetWindow
                 _basePosition = tl.Position;
                 _basePositionAt = tl.PositionAtUtc;
                 _isPlayingUi = tl.IsPlaying;
+                UpdateWashPlayTarget(animate: true);
             }
             UpdateProgressUi();
             InvalidateRender();
@@ -742,6 +775,7 @@ internal sealed partial class WidgetWindow
         bool light = IsSystemLightThemeCached();
         if (_lightTheme == light) return;
         _lightTheme = light;
+        UpdateAdaptiveTarget(animate: true);
         ResetMarquee();
         InvalidateRender();
     }

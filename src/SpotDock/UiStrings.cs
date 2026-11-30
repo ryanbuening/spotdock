@@ -22,6 +22,7 @@ internal static class UiStrings
     public static string OpacityMenu => "Brightness";
     public static string ShowArt => "Show cover art";
     public static string ProgressBar => "Progress bar";
+    public static string AdaptiveColors => "Adaptive colors";
     public static string AutoStart => "Start with Windows";
     public static string CheckUpdates => "Check for updates";
     public static string Exit => "Quit";

@@ -27,6 +27,7 @@ ID2D1DCRenderTarget
 ID2D1RenderTarget
 ID2D1SolidColorBrush
 ID2D1LinearGradientBrush
+ID2D1RadialGradientBrush
 ID2D1GradientStopCollection
 ID2D1PathGeometry
 ID2D1RoundedRectangleGeometry

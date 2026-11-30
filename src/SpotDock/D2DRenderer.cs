@@ -146,6 +146,11 @@ internal struct WidgetRenderState
     public bool Scrubbing;
     public double ProgressHeightDip;
     public double ProgressRadiusDip;
+    public float AccentStrength;
+    public RgbColor AccentRest;
+    public RgbColor AccentHover;
+    public RgbColor AccentWash;
+    public float WashIntensity;
 }
 
 internal sealed unsafe class D2DRenderer : IDisposable
@@ -622,6 +627,9 @@ internal sealed unsafe class D2DRenderer : IDisposable
             if (s.ContentVisible)
             {
                 float op = s.WidgetOpacity;
+                if (s.AccentStrength > 0.001f && s.WashIntensity > 0.001f)
+                    DrawAmbientWash(in rootRect, in s, op);
+
                 float x = 1f;
                 const float yTop = 2f;
 
@@ -692,6 +700,68 @@ internal sealed unsafe class D2DRenderer : IDisposable
             {
                 try { _dcTarget->EndDraw(); } catch { }
             }
+        }
+    }
+
+    private void DrawAmbientWash(in D2D1_ROUNDED_RECT rootRect, in WidgetRenderState s, float op)
+    {
+        float baseAlpha = s.LightTheme ? 0.16f : 0.22f;
+        float peakAlpha = Math.Clamp(baseAlpha * s.AccentStrength * s.WashIntensity * op, 0f, 0.35f);
+        if (peakAlpha <= 0.002f) return;
+
+        float cx, cy, rx, ry;
+        if (s.ShowArt)
+        {
+            cx = 18f;
+            cy = 19f;
+            rx = MathF.Min((float)s.WidthDip * 0.72f, 150f);
+            ry = (float)s.HeightDip * 0.95f;
+        }
+        else
+        {
+            cx = 14f;
+            cy = (float)s.HeightDip * 0.5f;
+            rx = MathF.Min((float)s.WidthDip * 0.65f, 120f);
+            ry = (float)s.HeightDip * 0.90f;
+        }
+
+        float r = s.AccentWash.R / 255f;
+        float g = s.AccentWash.G / 255f;
+        float b = s.AccentWash.B / 255f;
+
+        var stops = stackalloc D2D1_GRADIENT_STOP[3];
+        stops[0] = new D2D1_GRADIENT_STOP { position = 0.0f, color = new D2D1_COLOR_F { r = r, g = g, b = b, a = peakAlpha } };
+        stops[1] = new D2D1_GRADIENT_STOP { position = 0.45f, color = new D2D1_COLOR_F { r = r, g = g, b = b, a = peakAlpha * 0.42f } };
+        stops[2] = new D2D1_GRADIENT_STOP { position = 1.0f, color = new D2D1_COLOR_F { r = r, g = g, b = b, a = 0f } };
+
+        ID2D1GradientStopCollection* stopCol = null;
+        ID2D1RadialGradientBrush* radialBrush = null;
+        try
+        {
+            _dcTarget->CreateGradientStopCollection(
+                stops, 3,
+                D2D1_GAMMA.D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE.D2D1_EXTEND_MODE_CLAMP,
+                &stopCol);
+            if (stopCol == null) return;
+
+            var props = new D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES
+            {
+                center = new D2D_POINT_2F { x = cx, y = cy },
+                gradientOriginOffset = default,
+                radiusX = rx,
+                radiusY = ry,
+            };
+            _dcTarget->CreateRadialGradientBrush(&props, null, stopCol, &radialBrush);
+            if (radialBrush == null) return;
+
+            var washRect = rootRect;
+            _dcTarget->FillRoundedRectangle(&washRect, (ID2D1Brush*)radialBrush);
+        }
+        finally
+        {
+            if (radialBrush != null) radialBrush->Release();
+            if (stopCol != null) stopCol->Release();
         }
     }
 
@@ -908,9 +978,12 @@ internal sealed unsafe class D2DRenderer : IDisposable
                 radiusX = r,
                 radiusY = r,
             };
-            uint fillColor = (s.ProgressHovered || s.Scrubbing)
-                ? 0xFF1ED760u
-                : (s.LightTheme ? 0xFF000000u : 0xFFFFFFFFu);
+            RgbColor neutralRest = s.LightTheme ? new RgbColor(0, 0, 0) : new RgbColor(255, 255, 255);
+            RgbColor neutralHover = new RgbColor(0x1E, 0xD7, 0x60);
+            RgbColor fillRgb = (s.ProgressHovered || s.Scrubbing)
+                ? (s.AccentStrength > 0.001f ? AlbumAccentExtractor.Lerp(neutralHover, s.AccentHover, s.AccentStrength) : neutralHover)
+                : (s.AccentStrength > 0.001f ? AlbumAccentExtractor.Lerp(neutralRest, s.AccentRest, s.AccentStrength) : neutralRest);
+            uint fillColor = fillRgb.ToArgb();
             SetBrushColor(fillColor, op);
             _dcTarget->FillRoundedRectangle(&fillRect, (ID2D1Brush*)_brush);
         }

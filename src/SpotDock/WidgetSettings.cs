@@ -49,6 +49,9 @@ public class WidgetSettings
     /// <summary>Track progress bar at the bottom of the widget (click to seek).</summary>
     public bool ShowProgress { get; set; } = true;
 
+    /// <summary>Tint the progress bar and a subtle ambient wash using the album cover's accent color.</summary>
+    public bool AdaptiveColors { get; set; } = true;
+
     /// <summary>Schema version of this file. Bumped whenever a default changes
     /// in a way an existing file has to adopt: settings written by an older
     /// build keep their own values otherwise, which looked like the menu doing

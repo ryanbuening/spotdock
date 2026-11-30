@@ -22,6 +22,7 @@ SpotDock displays whatever is playing (or paused) in **Spotify Desktop** (classi
 - **Stay-visible paused state, hidden when idle:** keeps paused tracks visible for both Desktop and Web, and hides the widget when no track is loaded or Spotify is closed.
 - **Click to reveal:** clicking the track title raises the Spotify Desktop window or focuses the Spotify Web tab.
 - **Quick controls:** play/pause, previous/next, middle-click anywhere to skip next, seekable progress bar, and favorites (+/✓).
+- **Adaptive colors:** extracts a vibrant accent from each album cover for the progress bar and a subtle ambient wash behind the art (softening gently when paused).
 - **Taskbar integration:** anchors cleanly to the Windows 11 taskbar (including weather button content), smooth width changes, brightness presets, and auto-hides for fullscreen apps.
 - Settings and error log live in `%APPDATA%\SpotDock\`.
 
@@ -71,7 +72,7 @@ Produces a standalone NativeAOT `SpotDock.exe` with no .NET runtime dependency (
   next track, click/drag the progress bar to seek, scroll wheel to adjust system
   volume, and `+` / green check to save to favorites.
 - **Settings menu:** Right-click the widget for Brightness presets (20%–100%),
-  Show cover art, Progress bar, Start with Windows, Check for updates, and Quit.
+  Show cover art, Progress bar, Adaptive colors, Start with Windows, Check for updates, and Quit.
 - Settings and error log live in `%APPDATA%\SpotDock\`.
 
 ## Structure

@@ -66,6 +66,7 @@ internal sealed partial class WidgetWindow
 
             AppendMenuStr(menu, IDM_ART, UiStrings.ShowArt, _settings.ShowArt);
             AppendMenuStr(menu, IDM_PROGRESS, UiStrings.ProgressBar, _settings.ShowProgress);
+            AppendMenuStr(menu, IDM_ADAPTIVE_COLORS, UiStrings.AdaptiveColors, _settings.AdaptiveColors);
 
             PInvoke.AppendMenu(menu, (MENU_ITEM_FLAGS)MF_SEPARATOR, 0, null);
             AppendMenuStr(menu, IDM_EXIT, UiStrings.Exit, false);
@@ -146,6 +147,20 @@ internal sealed partial class WidgetWindow
                 _settings.Save();
                 UpdateProgressUi();
                 UpdatePosition();
+                break;
+
+            case IDM_ADAPTIVE_COLORS:
+                _settings.AdaptiveColors = !_settings.AdaptiveColors;
+                _settings.Save();
+                if (_settings.AdaptiveColors && !_settings.ShowArt && _rawAccent == null && _spotifyPresent)
+                {
+                    _artDirty = true;
+                    _ = RefreshTrackAsync();
+                }
+                else
+                {
+                    UpdateAdaptiveTarget(animate: true);
+                }
                 break;
 
             case IDM_AUTOSTART:

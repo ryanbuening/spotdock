@@ -285,6 +285,85 @@ internal sealed partial class WidgetWindow
         EnsureAnimTimer();
     }
 
+    // ---------- Adaptive Colors & Wash ----------
+
+    private void UpdateAdaptiveTarget(bool animate = true)
+    {
+        bool active = _settings.AdaptiveColors && _rawAccent.HasValue;
+        bool light = _lightTheme == true;
+        float targetStrength = active ? 1f : 0f;
+
+        RgbColor targetRest = active
+            ? AlbumAccentExtractor.AdaptForProgress(_rawAccent!.Value, light, emphasized: false)
+            : _accentRestCur;
+        RgbColor targetHover = active
+            ? AlbumAccentExtractor.AdaptForProgress(_rawAccent!.Value, light, emphasized: true)
+            : _accentHoverCur;
+        RgbColor targetWash = active
+            ? AlbumAccentExtractor.AdaptForWash(_rawAccent!.Value, light)
+            : _accentWashCur;
+
+        if (!animate)
+        {
+            _accentAnimating = false;
+            _accentStrength = _accentStrengthFrom = _accentStrengthTarget = targetStrength;
+            _accentRestCur = _accentRestFrom = _accentRestTarget = targetRest;
+            _accentHoverCur = _accentHoverFrom = _accentHoverTarget = targetHover;
+            _accentWashCur = _accentWashFrom = _accentWashTarget = targetWash;
+            InvalidateRender();
+            return;
+        }
+
+        if (active && _accentStrength <= 0.005f)
+        {
+            _accentRestCur = _accentRestFrom = targetRest;
+            _accentHoverCur = _accentHoverFrom = targetHover;
+            _accentWashCur = _accentWashFrom = targetWash;
+        }
+
+        bool sameStrength = Math.Abs(_accentStrengthTarget - targetStrength) < 0.005f &&
+                            (_accentAnimating || Math.Abs(_accentStrength - targetStrength) < 0.005f);
+        bool sameColors = _accentRestTarget == targetRest &&
+                          _accentHoverTarget == targetHover &&
+                          _accentWashTarget == targetWash;
+        if (sameStrength && sameColors)
+            return;
+
+        _accentStrengthFrom = _accentStrength;
+        _accentStrengthTarget = targetStrength;
+        _accentRestFrom = _accentRestCur;
+        _accentRestTarget = targetRest;
+        _accentHoverFrom = _accentHoverCur;
+        _accentHoverTarget = targetHover;
+        _accentWashFrom = _accentWashCur;
+        _accentWashTarget = targetWash;
+        _accentAnimStartMs = NowMs();
+        _accentAnimating = true;
+        EnsureAnimTimer();
+    }
+
+    private void UpdateWashPlayTarget(bool animate = true)
+    {
+        float target = _isPlayingUi ? 1f : 0.40f;
+        if (!animate)
+        {
+            _washPlayAnimating = false;
+            _washPlayFactor = _washPlayFrom = _washPlayTarget = target;
+            InvalidateRender();
+            return;
+        }
+
+        if (Math.Abs(_washPlayTarget - target) < 0.005f &&
+            (_washPlayAnimating || Math.Abs(_washPlayFactor - target) < 0.005f))
+            return;
+
+        _washPlayFrom = _washPlayFactor;
+        _washPlayTarget = target;
+        _washPlayStartMs = NowMs();
+        _washPlayAnimating = true;
+        EnsureAnimTimer();
+    }
+
     // ---------- Animation Loop ----------
 
     private unsafe void EnsureAnimTimer()
@@ -297,6 +376,7 @@ internal sealed partial class WidgetWindow
     private unsafe void StopAnimTimerIfIdle()
     {
         bool any = _opacityAnimating || _textWidthAnimating || _artAnimating ||
+                   _accentAnimating || _washPlayAnimating ||
                    _likeHover.Animating || _prevHover.Animating || _playHover.Animating || _nextHover.Animating ||
                    _likePopAnimating || _nextScaleAnimating ||
                    _marqueeRunning || _marqueeReturning ||
@@ -512,6 +592,38 @@ internal sealed partial class WidgetWindow
             }
         }
 
+        if (_accentAnimating)
+        {
+            double t = Math.Clamp((now - _accentAnimStartMs) / AccentFadeMs, 0, 1);
+            float e = (float)(1 - Math.Pow(1 - t, 3));
+            _accentStrength = _accentStrengthFrom + (_accentStrengthTarget - _accentStrengthFrom) * e;
+            _accentRestCur = AlbumAccentExtractor.Lerp(_accentRestFrom, _accentRestTarget, e);
+            _accentHoverCur = AlbumAccentExtractor.Lerp(_accentHoverFrom, _accentHoverTarget, e);
+            _accentWashCur = AlbumAccentExtractor.Lerp(_accentWashFrom, _accentWashTarget, e);
+            if (t >= 1)
+            {
+                _accentStrength = _accentStrengthTarget;
+                _accentRestCur = _accentRestTarget;
+                _accentHoverCur = _accentHoverTarget;
+                _accentWashCur = _accentWashTarget;
+                _accentAnimating = false;
+            }
+            needRender = true;
+        }
+
+        if (_washPlayAnimating)
+        {
+            double t = Math.Clamp((now - _washPlayStartMs) / WashPlayFadeMs, 0, 1);
+            float e = (float)(1 - Math.Pow(1 - t, 3));
+            _washPlayFactor = _washPlayFrom + (_washPlayTarget - _washPlayFrom) * e;
+            if (t >= 1)
+            {
+                _washPlayFactor = _washPlayTarget;
+                _washPlayAnimating = false;
+            }
+            needRender = true;
+        }
+
         if (needRender)
         {
             _renderDirty = true;
@@ -582,6 +694,11 @@ internal sealed partial class WidgetWindow
             Scrubbing = _scrubbing,
             ProgressHeightDip = _progressHeightDip,
             ProgressRadiusDip = _progressRadiusDip,
+            AccentStrength = _accentStrength,
+            AccentRest = _accentRestCur,
+            AccentHover = _accentHoverCur,
+            AccentWash = _accentWashCur,
+            WashIntensity = _washPlayFactor * ((_rootHovered || _scrubbing) ? 1.15f : 1.0f),
         };
 
         D2DRenderer.Shared.RenderWidget(_surface, _hwnd, in state);

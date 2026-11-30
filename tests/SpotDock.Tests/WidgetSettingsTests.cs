@@ -17,6 +17,7 @@ public sealed class WidgetSettingsTests
         Assert.Equal(2, missing.SettingsVersion);
         Assert.True(missing.ShowArt);
         Assert.True(missing.ShowProgress);
+        Assert.True(missing.AdaptiveColors);
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
@@ -46,6 +47,7 @@ public sealed class WidgetSettingsTests
             Assert.Equal(0.5, migrated.Opacity);
             Assert.NotNull(migrated.ManualX);
             Assert.Equal(320, migrated.ManualX[0]);
+            Assert.True(migrated.AdaptiveColors);
 
             // v2 with out-of-range opacity gets clamped
             File.WriteAllText(path, """{"Opacity":0.0,"SettingsVersion":2}""");
@@ -71,6 +73,7 @@ public sealed class WidgetSettingsTests
                 Opacity = 0.75,
                 ShowArt = false,
                 ShowProgress = false,
+                AdaptiveColors = false,
                 SettingsVersion = 2,
             };
             saved.ManualX[0] = 412;
@@ -80,6 +83,7 @@ public sealed class WidgetSettingsTests
             Assert.Equal(0.75, loaded.Opacity);
             Assert.False(loaded.ShowArt);
             Assert.False(loaded.ShowProgress);
+            Assert.False(loaded.AdaptiveColors);
             Assert.False(loaded.AutoPosition);
             Assert.Equal(412, loaded.X);
             Assert.Equal(412, loaded.ManualX[0]);

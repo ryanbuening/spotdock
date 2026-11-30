@@ -402,6 +402,7 @@ internal sealed partial class WidgetWindow
         if (!_isPlayingUi)
             _basePosition += DateTime.UtcNow - _basePositionAt;
         _basePositionAt = DateTime.UtcNow;
+        UpdateWashPlayTarget(animate: true);
         UpdateProgressUi();
         InvalidateRender();
         RenderNow();
