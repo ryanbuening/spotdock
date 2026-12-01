@@ -110,9 +110,7 @@ internal sealed partial class WidgetWindow
     private DateTime _lightAt = DateTime.MinValue;
 
     // Caches
-    private bool _fullscreenNow;
-    private bool _fullscreenQueryRunning;
-    private DateTime _fullscreenAt = DateTime.MinValue;
+    private readonly FullscreenStateTracker _fullscreen = new();
     private bool _leftAlignedCached;
     private DateTime _leftAlignedAt = DateTime.MinValue;
     private bool _autoHideCached;
@@ -385,12 +383,12 @@ internal sealed partial class WidgetWindow
         _fgProc = (_, _, _, _, _, _, _) =>
         {
             if (_current is not { } win || win._closed) return;
-            if (!win._visible && !win._fullscreenNow) return;
+            if (!win._visible && !win._fullscreen.IsFullscreen) return;
             if (win._visible) win.ReassertTopmost();
             UiThread.Post(() =>
             {
                 if (win._closed) return;
-                win._fullscreenAt = DateTime.MinValue;
+                win._fullscreen.Invalidate();
                 win.UpdatePosition();
             });
         };
@@ -1071,7 +1069,7 @@ internal sealed partial class WidgetWindow
                     win._lightAt = DateTime.MinValue;
                     win._leftAlignedAt = DateTime.MinValue;
                     win._autoHideAt = DateTime.MinValue;
-                    win._fullscreenAt = DateTime.MinValue;
+                    win._fullscreen.Invalidate();
                     win.ApplyThemeIfChanged();
                     win.RecalcSize(updateWindow: true);
                     win.UpdatePosition();

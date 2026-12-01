@@ -393,27 +393,24 @@ internal sealed partial class WidgetWindow
 
     private bool IsFullscreenNow(IntPtr tray)
     {
-        if (!_fullscreenQueryRunning && DateTime.UtcNow - _fullscreenAt >= TimeSpan.FromSeconds(1))
+        if (_fullscreen.TryBeginQuery(DateTime.UtcNow, out int querySeq))
         {
-            _fullscreenQueryRunning = true;
             IntPtr self = HwndPtr;
             Task.Run(() =>
             {
-                bool full = Interop.IsMonitorCoveredByFullscreen(self, tray);
+                bool full = false;
+                try { full = Interop.IsMonitorCoveredByFullscreen(self, tray); }
+                catch { }
                 UiThread.Post(() =>
                 {
-                    _fullscreenQueryRunning = false;
                     if (_closed) return;
-                    _fullscreenAt = DateTime.UtcNow;
-                    if (_fullscreenNow != full)
-                    {
-                        _fullscreenNow = full;
+                    var (changed, needsRecheck) = _fullscreen.CompleteQuery(full, DateTime.UtcNow, querySeq);
+                    if (changed || needsRecheck)
                         UpdatePosition();
-                    }
                 });
             });
         }
-        return _fullscreenNow;
+        return _fullscreen.IsFullscreen;
     }
 
     // ---------- Slide & Ride animations ----------

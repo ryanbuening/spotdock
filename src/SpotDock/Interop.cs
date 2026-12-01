@@ -10,9 +10,12 @@ internal static unsafe class Interop
 {
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_TOPMOST = 0x00000008;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_APPWINDOW = 0x00040000;
+    public const int WS_EX_LAYERED = 0x00080000;
     public const int WS_EX_NOACTIVATE = 0x08000000;
+    private const uint LWA_ALPHA = 0x00000002;
     public const int GWL_STYLE = -16;
     public const int WS_CAPTION = 0x00C00000;
 
@@ -400,10 +403,33 @@ internal static unsafe class Interop
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
 
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const int DWMWA_CLOAKED = 14;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out int value, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out RECT value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint pcrKey, out byte pbAlpha, out uint pdwFlags);
+
+    private static bool IsInvisibleLayeredWindow(IntPtr hwnd, int ex) =>
+        (ex & WS_EX_LAYERED) != 0
+        && GetLayeredWindowAttributes(hwnd, out _, out byte alpha, out uint flags)
+        && (flags & LWA_ALPHA) != 0
+        && alpha == 0;
+
+    /// <summary>Visible frame bounds in physical screen pixels, excluding
+    /// invisible DWM resize/shadow overhangs that can make a maximized
+    /// custom-chrome window look larger than the work area.</summary>
+    private static bool TryGetVisibleWindowRect(IntPtr hwnd, out RECT rect)
+    {
+        if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rect, sizeof(RECT)) == 0)
+            return true;
+        return GetWindowRect(hwnd, out rect);
+    }
 
     /// <summary>A window that really shows something: visible, not minimized,
     /// without an owner, and not "cloaked" according to DWM. The last one
@@ -447,7 +473,7 @@ internal static unsafe class Interop
             || cls.SequenceEqual("XamlExplorerHostIslandWindow"))
             return false;
 
-        if (!GetWindowRect(hwnd, out RECT wr))
+        if (!TryGetVisibleWindowRect(hwnd, out RECT wr))
             return false;
 
         var mi = new MONITORINFO { cbSize = sizeof(MONITORINFO) };
@@ -497,17 +523,18 @@ internal static unsafe class Interop
         if (!IsRealWindow(hwnd)) return true;
         if (IsShellWindow(hwnd)) return true; // skip taskbars, keep looking
 
-        // Service overlays covering the screen are not an app. The NVIDIA
-        // overlay (CEF-OSC-WIDGET) always holds an invisible 1920x1080
-        // window; while ordinary windows are on screen it lies beneath them
-        // and does no harm, but after Win+D or with a small window on an
-        // empty desktop it ended up as the topmost "large" one - and the
-        // widget hid as if from a game. Games and videos are never
-        // tool windows and never refuse activation
+        // Service overlays and click-through/zero-alpha layers covering the
+        // screen are not an app. The NVIDIA overlay (CEF-OSC-WIDGET) always
+        // holds an invisible 1920x1080 window; while ordinary windows are on
+        // screen it lies beneath them and does no harm, but after Win+D or
+        // with a small window on an empty desktop it ended up as the topmost
+        // "large" one - and the widget hid as if from a game. Games and videos
+        // are never tool windows, click-through, invisible, or non-activatable.
         int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
-        if ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) return true;
+        if ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) != 0) return true;
+        if (IsInvisibleLayeredWindow(hwnd, ex)) return true;
         if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != _fsMonTray) return true;
-        if (!GetWindowRect(hwnd, out RECT wr)) return true;
+        if (!TryGetVisibleWindowRect(hwnd, out RECT wr)) return true;
 
         // Small always-on-top windows - icons, tooltips, third-party
         // utilities - do not occupy the monitor, and what lies beneath them
