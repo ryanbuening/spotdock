@@ -376,6 +376,7 @@ internal sealed partial class WidgetWindow
     private unsafe void StopAnimTimerIfIdle()
     {
         bool any = _opacityAnimating || _textWidthAnimating || _artAnimating ||
+                   _titleFade.IsAnimating || _artistFade.IsAnimating ||
                    _accentAnimating || _washPlayAnimating ||
                    _likeHover.Animating || _prevHover.Animating || _playHover.Animating || _nextHover.Animating ||
                    _likePopAnimating || _nextScaleAnimating ||
@@ -444,6 +445,19 @@ internal sealed partial class WidgetWindow
                 }
             }
             needRender = true;
+        }
+
+        if (_titleFade.IsAnimating)
+        {
+            var (changed, swapped) = _titleFade.Step(now);
+            if (swapped) UpdateMarquee();
+            if (changed) needRender = true;
+        }
+
+        if (_artistFade.IsAnimating)
+        {
+            var (changed, _) = _artistFade.Step(now);
+            if (changed) needRender = true;
         }
 
         if (_likePopAnimating)
@@ -667,8 +681,10 @@ internal sealed partial class WidgetWindow
             ShowLike = _showLikeSlot && _canLike,
             ShowPrev = _showPrevSlot,
             ShowNext = _showNextSlot,
-            Title = _titleShown,
-            Artist = _artistShown,
+            Title = _titleFade.DisplayedText,
+            Artist = _artistFade.DisplayedText,
+            TitleOpacity = _titleFade.Opacity,
+            ArtistOpacity = _artistFade.Opacity,
             MarqueeOffsetX = _marqueeOffsetX,
             MarqueeDistance = (float)_marqueeDistance,
             MarqueeShowSecond = _marqueeRunning || _marqueeReturning,

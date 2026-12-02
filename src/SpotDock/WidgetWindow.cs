@@ -139,8 +139,8 @@ internal sealed partial class WidgetWindow
     private bool _updateQueued;
 
     // Track state
-    private string _titleShown = UiStrings.IdleTitle;
-    private string _artistShown = UiStrings.NothingPlaying;
+    private readonly TextFadeTransition _titleFade = new(UiStrings.IdleTitle);
+    private readonly TextFadeTransition _artistFade = new(UiStrings.NothingPlaying);
     private string _lastTrackKey = "";
     private bool _artDirty = true;
     private bool _refreshing;
@@ -514,13 +514,14 @@ internal sealed partial class WidgetWindow
                 _trackNullSince = DateTime.MinValue;
             }
 
+            bool wasPresent = _spotifyPresent;
             _spotifyPresent = !noData;
 
             if (!_spotifyPresent)
             {
                 _lastTrackKey = "";
-                _titleShown = UiStrings.IdleTitle;
-                _artistShown = UiStrings.NothingPlaying;
+                _titleFade.SetImmediate(UiStrings.IdleTitle);
+                _artistFade.SetImmediate(UiStrings.NothingPlaying);
                 _liked = null;
                 SetCanLike(false);
                 SetAlbumArt(IntPtr.Zero);
@@ -557,9 +558,20 @@ internal sealed partial class WidgetWindow
             }
             UpdateProgressUi();
 
-            _titleShown = track.Title;
-            _artistShown = track.Artist;
-            UpdateMarquee();
+            if (wasPresent && _visible)
+            {
+                long now = NowMs();
+                bool titleSwapped = _titleFade.TransitionTo(track.Title, now);
+                _artistFade.TransitionTo(track.Artist, now);
+                if (titleSwapped) UpdateMarquee();
+                if (_titleFade.IsAnimating || _artistFade.IsAnimating) EnsureAnimTimer();
+            }
+            else
+            {
+                _titleFade.SetImmediate(track.Title);
+                _artistFade.SetImmediate(track.Artist);
+                UpdateMarquee();
+            }
             InvalidateRender();
 
             string key = track.Title + "|" + track.Artist;
@@ -824,7 +836,8 @@ internal sealed partial class WidgetWindow
     private void UpdateMarquee()
     {
         double clipWidth = Math.Max(0, _textWidthDip);
-        string textKey = $"{_titleShown}|{_dpiScale:0.##}";
+        string title = _titleFade.DisplayedText;
+        string textKey = $"{title}|{_dpiScale:0.##}";
         string key = $"{textKey}|{clipWidth:0}";
         if (key == _marqueeKey) return;
         bool widthOnly = textKey == _marqueeTextKey;
@@ -832,7 +845,7 @@ internal sealed partial class WidgetWindow
         _marqueeTextKey = textKey;
 
         if (!widthOnly)
-            _marqueeTextWidth = D2DRenderer.Shared.MeasureTitleWidth(_titleShown);
+            _marqueeTextWidth = D2DRenderer.Shared.MeasureTitleWidth(title);
 
         _marqueeOverflows = _marqueeTextWidth - clipWidth > 4;
 
@@ -840,7 +853,7 @@ internal sealed partial class WidgetWindow
         {
             if (_marqueeRunning && !_marqueeOverflows)
                 GlideMarqueeBack();
-            else if (!_marqueeRunning && !_marqueeReturning && _titleHovered && _marqueeOverflows)
+            else if (!_marqueeRunning && !_marqueeReturning && _titleHovered && _marqueeOverflows && !_titleFade.IsFadingOut)
                 StartMarqueeAnimation();
             return;
         }

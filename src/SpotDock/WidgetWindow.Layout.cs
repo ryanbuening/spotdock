@@ -364,7 +364,11 @@ internal sealed partial class WidgetWindow
         _hoveredButton = HitZone.None;
         ApplyOpacity(animate: false);
         _titleHovered = false;
-        ParkMarquee();
+        bool titleSwapped = _titleFade.FinishImmediate();
+        _artistFade.FinishImmediate();
+        if (titleSwapped) UpdateMarquee();
+        else ParkMarquee();
+        StopAnimTimerIfIdle();
         if (_visible || Interop.IsWindowVisible(HwndPtr))
         {
             Interop.ShowWindow(HwndPtr, 0 /*SW_HIDE*/);

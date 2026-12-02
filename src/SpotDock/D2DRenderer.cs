@@ -121,6 +121,8 @@ internal struct WidgetRenderState
     public bool ShowNext;
     public string Title;
     public string Artist;
+    public float TitleOpacity;
+    public float ArtistOpacity;
     public float MarqueeOffsetX;
     public float MarqueeDistance;
     public bool MarqueeShowSecond;
@@ -848,38 +850,43 @@ internal sealed unsafe class D2DRenderer : IDisposable
         uint titleColor = s.LightTheme ? 0xFF000000u : 0xFFFFFFFFu;
         uint artistColor = s.LightTheme ? 0xFF484848u : 0xFFB3B3B3u;
 
-        var titleClip = new D2D_RECT_F { left = x, top = topY, right = x + w, bottom = topY + 16f };
-        _dcTarget->PushAxisAlignedClip(&titleClip, D2D1_ANTIALIAS_MODE.D2D1_ANTIALIAS_MODE_ALIASED);
-        SetBrushColor(titleColor, op);
-        if (s.MarqueeShowSecond)
+        float titleOp = op * s.TitleOpacity;
+        if (titleOp > 0.001f && !string.IsNullOrEmpty(s.Title))
         {
-            float tx1 = x + s.MarqueeOffsetX;
-            float tx2 = tx1 + s.MarqueeDistance;
-            var r1 = new D2D_RECT_F { left = tx1, top = topY, right = tx1 + 10000f, bottom = topY + 18f };
-            var r2 = new D2D_RECT_F { left = tx2, top = topY, right = tx2 + 10000f, bottom = topY + 18f };
-            fixed (char* pTitle = s.Title)
+            var titleClip = new D2D_RECT_F { left = x, top = topY, right = x + w, bottom = topY + 16f };
+            _dcTarget->PushAxisAlignedClip(&titleClip, D2D1_ANTIALIAS_MODE.D2D1_ANTIALIAS_MODE_ALIASED);
+            SetBrushColor(titleColor, titleOp);
+            if (s.MarqueeShowSecond)
             {
-                _dcTarget->DrawText(pTitle, (uint)s.Title.Length, _titleNoTrimFormat, &r1, (ID2D1Brush*)_brush,
-                    D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
-                _dcTarget->DrawText(pTitle, (uint)s.Title.Length, _titleNoTrimFormat, &r2, (ID2D1Brush*)_brush,
-                    D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
+                float tx1 = x + s.MarqueeOffsetX;
+                float tx2 = tx1 + s.MarqueeDistance;
+                var r1 = new D2D_RECT_F { left = tx1, top = topY, right = tx1 + 10000f, bottom = topY + 18f };
+                var r2 = new D2D_RECT_F { left = tx2, top = topY, right = tx2 + 10000f, bottom = topY + 18f };
+                fixed (char* pTitle = s.Title)
+                {
+                    _dcTarget->DrawText(pTitle, (uint)s.Title.Length, _titleNoTrimFormat, &r1, (ID2D1Brush*)_brush,
+                        D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
+                    _dcTarget->DrawText(pTitle, (uint)s.Title.Length, _titleNoTrimFormat, &r2, (ID2D1Brush*)_brush,
+                        D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
+                }
             }
-        }
-        else
-        {
-            var r = new D2D_RECT_F { left = x, top = topY, right = x + w, bottom = topY + 18f };
-            fixed (char* pTitle = s.Title)
+            else
             {
-                _dcTarget->DrawText(pTitle, (uint)s.Title.Length, _titleEllipsisFormat, &r, (ID2D1Brush*)_brush,
-                    D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
+                var r = new D2D_RECT_F { left = x, top = topY, right = x + w, bottom = topY + 18f };
+                fixed (char* pTitle = s.Title)
+                {
+                    _dcTarget->DrawText(pTitle, (uint)s.Title.Length, _titleEllipsisFormat, &r, (ID2D1Brush*)_brush,
+                        D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
+                }
             }
+            _dcTarget->PopAxisAlignedClip();
         }
-        _dcTarget->PopAxisAlignedClip();
 
-        if (!string.IsNullOrEmpty(s.Artist))
+        float artistOp = op * s.ArtistOpacity;
+        if (artistOp > 0.001f && !string.IsNullOrEmpty(s.Artist))
         {
             var artistRect = new D2D_RECT_F { left = x, top = topY + 16f, right = x + w, bottom = topY + 32f };
-            SetBrushColor(artistColor, op);
+            SetBrushColor(artistColor, artistOp);
             fixed (char* pArt = s.Artist)
             {
                 _dcTarget->DrawText(pArt, (uint)s.Artist.Length, _artistFormat, &artistRect, (ID2D1Brush*)_brush,

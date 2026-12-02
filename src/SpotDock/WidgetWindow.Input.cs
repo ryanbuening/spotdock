@@ -106,7 +106,7 @@ internal sealed partial class WidgetWindow
         if (overText != _titleHovered)
         {
             _titleHovered = overText;
-            if (_titleHovered && _marqueeOverflows && !_marqueeRunning)
+            if (_titleHovered && _marqueeOverflows && !_marqueeRunning && !_titleFade.IsFadingOut)
                 StartMarqueeAnimation();
             else if (!_titleHovered && _marqueeRunning)
                 GlideMarqueeBack();
