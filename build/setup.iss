@@ -1,4 +1,4 @@
-; Installer for SpotDock with the Spotify Web browser bridge.
+; Installer for SpotDock.
 ; Build: dotnet publish src\SpotDock\SpotDock.csproj -c Release -o artifacts\publish  then  ISCC.exe build\setup.iss
 
 #define MyAppName "SpotDock"
@@ -37,17 +37,12 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
 en.AutoStartTask=Start with Windows
-en.OpenExtDir=Open the browser extension folder
-en.ExtCaption=Browser extension
-en.ExtDesc=One last step - it has to be loaded by hand
-en.ExtBody=SpotDock works automatically with the Spotify desktop app (classic installer and Microsoft Store). To also show playback from Spotify Web (open.spotify.com) or the Spotify browser PWA, load the SpotDock Bridge extension:%n%nHow to load it:%n%n1. Open edge://extensions (chrome://extensions in Chrome).%n2. Turn on "Developer mode".%n3. Click "Load unpacked" and pick this folder:%n%n%1%n%nWithout the extension, SpotDock still works for the Spotify desktop app.
 
 [Tasks]
 Name: "autostart"; Description: "{cm:AutoStartTask}"
 
 [Files]
 Source: "..\artifacts\publish\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\src\spotdock-bridge\*"; DestDir: "{app}\spotdock-bridge"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -60,8 +55,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; \
     Flags: nowait postinstall skipifsilent
-Filename: "{win}\explorer.exe"; Parameters: """{app}\spotdock-bridge"""; \
-    Description: "{cm:OpenExtDir}"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\spotdock-bridge"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\{#MyAppShortName}"
@@ -79,9 +75,6 @@ const
   SYNCHRONIZE = $00100000;
   PROCESS_QUERY_LIMITED_INFORMATION = $1000;
   WAIT_OBJECT_0 = $00000000;
-
-var
-  ExtPage: TOutputMsgWizardPage;
 
 function FindWindowExW(hwndParent, hwndChildAfter: LongInt; lpszClass: string; lpszWindow: LongInt): HWND;
   external 'FindWindowExW@user32.dll stdcall';
@@ -152,22 +145,4 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
     CloseInstalledApp();
-end;
-
-procedure InitializeWizard();
-begin
-  // The text is empty for now: the folder path is substituted when the page
-  // is shown. {app} must not be expanded here - at this point the constant is
-  // not initialized yet, Inno fails with an error (silently hangs in silent mode)
-  ExtPage := CreateOutputMsgPage(wpInfoAfter,
-    ExpandConstant('{cm:ExtCaption}'),
-    ExpandConstant('{cm:ExtDesc}'),
-    '');
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if (ExtPage <> nil) and (CurPageID = ExtPage.ID) then
-    ExtPage.MsgLabel.Caption :=
-      FmtMessage(ExpandConstant('{cm:ExtBody}'), [ExpandConstant('{app}\spotdock-bridge')]);
 end;

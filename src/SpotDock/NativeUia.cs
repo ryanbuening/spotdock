@@ -163,11 +163,4 @@ internal static unsafe class NativeUia
     }
 
     public static bool IsEmptyRect(RECT r) => r.right <= r.left || r.bottom <= r.top;
-
-    public static IUIAutomationElement* GetParent(IUIAutomationTreeWalker* walker, IUIAutomationElement* el)
-    {
-        if (walker == null || el == null) return null;
-        try { return walker->GetParentElement(el); }
-        catch { return null; }
-    }
 }

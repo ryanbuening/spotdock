@@ -55,7 +55,7 @@ internal static class Program
         }
         finally
         {
-            MediaHub.Shared.Shutdown();
+            MediaService.Shared.Shutdown();
             D2DRenderer.Shared.Dispose();
             UiThread.Cleanup();
         }

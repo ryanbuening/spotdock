@@ -10,15 +10,28 @@ namespace SpotDock;
 /// </summary>
 internal static class SourceActivator
 {
-    public static bool Activate(string appId)
+    public static bool Activate(string appId, string? trackTitle = null)
     {
         if (string.IsNullOrWhiteSpace(appId)) return false;
 
+        // A PWA opens a NEW instance on every shell:AppsFolder launch, so look
+        // up the existing browser window by current track title or "Spotify"
+        // and never launch via shell:AppsFolder.
+        if (SpotifySessionMatcher.IsSpotifyPwaAppId(appId))
+        {
+            IntPtr pwa = FindBrowserWindowForPwa(trackTitle);
+            if (pwa == IntPtr.Zero) return false;
+            if (!Interop.IsWindowVisible(pwa))
+                Interop.ShowWindow(pwa, Interop.SW_SHOW);
+            if (Interop.IsIconic(pwa))
+                Interop.ShowWindow(pwa, Interop.SW_RESTORE);
+            BringToFront(pwa);
+            return Interop.IsWindowVisible(pwa);
+        }
+
         // Store apps may not show their windows in the enumeration (a
         // different host process), but they do activate by AUMID through the
-        // shell. A PWA, though, opens a NEW instance on every such launch -
-        // the widget then ends up with two Spotifys - so the window that is
-        // already running is raised first.
+        // shell. Raise an already-running window first before falling back.
         if (appId.Contains('!'))
         {
             IntPtr running = FindPackagedWindow(appId);
@@ -208,15 +221,15 @@ internal static class SourceActivator
         { "browser", "chrome", "msedge", "opera", "brave", "vivaldi" };
 
     /// <summary>
-    /// Raise the browser window with the tab that is making sound. The
-    /// extension has already activated the tab and its title became the window
-    /// title - that is what we use to find the right one among several
-    /// windows. If no title matches, take the topmost browser window:
-    /// EnumWindows goes top to bottom in Z-order.
+    /// Finds a running browser window hosting the Spotify PWA: prefers a window
+    /// whose title contains the current track title (Spotify Web sets the tab
+    /// title to "&lt;Track&gt; • &lt;Artist&gt;" while playing), falling back to a window
+    /// titled "Spotify" (when paused or browsing).
     /// </summary>
-    public static bool BringBrowserToFront(string tabTitle)
+    private static IntPtr FindBrowserWindowForPwa(string? trackTitle)
     {
-        IntPtr byTitle = IntPtr.Zero, topmost = IntPtr.Zero;
+        string? trimmedTitle = string.IsNullOrWhiteSpace(trackTitle) ? null : trackTitle.Trim();
+        IntPtr byTrack = IntPtr.Zero, byBrand = IntPtr.Zero;
         var names = new Dictionary<uint, string>();
 
         Interop.EnumWindows((hwnd, _) =>
@@ -225,6 +238,7 @@ internal static class SourceActivator
             {
                 if (!Interop.IsWindowVisible(hwnd)) return true;
                 if (Interop.GetWindow(hwnd, Interop.GW_OWNER) != IntPtr.Zero) return true;
+                if ((Interop.GetWindowLong(hwnd, Interop.GWL_EXSTYLE) & Interop.WS_EX_TOOLWINDOW) != 0) return true;
                 int len = Interop.GetWindowTextLength(hwnd);
                 if (len <= 0) return true;
 
@@ -237,28 +251,24 @@ internal static class SourceActivator
                 }
                 if (!BrowserProcesses.Contains(name, StringComparer.OrdinalIgnoreCase)) return true;
 
-                if (topmost == IntPtr.Zero) topmost = hwnd;
-                if (tabTitle.Length > 0)
+                string title = Interop.GetWindowTextString(hwnd, len);
+                if (trimmedTitle != null &&
+                    title.Contains(trimmedTitle, StringComparison.OrdinalIgnoreCase))
                 {
-                    string title = Interop.GetWindowTextString(hwnd, len);
-                    if (title.StartsWith(tabTitle, StringComparison.Ordinal))
-                    {
-                        byTitle = hwnd;
-                        return false; // found it - stop enumerating
-                    }
+                    byTrack = hwnd;
+                    return false; // best match found - stop enumerating
+                }
+                if (byBrand == IntPtr.Zero &&
+                    title.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
+                {
+                    byBrand = hwnd;
                 }
             }
             catch { }
             return true;
         }, IntPtr.Zero);
 
-        IntPtr target = byTitle != IntPtr.Zero ? byTitle : IntPtr.Zero;
-        // With a title in hand and no window carrying it, leave the browser
-        // alone: the extension has already focused the right window, and the
-        // "topmost browser window" fallback raised a different one (a PWA, for
-        // instance, is titled after the app, not the tab)
-        if (target == IntPtr.Zero && tabTitle.Length == 0) target = topmost;
-        return target != IntPtr.Zero && BringToFront(target);
+        return byTrack != IntPtr.Zero ? byTrack : byBrand;
     }
 
     /// <summary>

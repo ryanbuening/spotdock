@@ -4,17 +4,21 @@ using Windows.Storage.Streams;
 namespace SpotDock;
 
 /// <summary>
-/// Reads the current Spotify desktop track through the Windows media API (SMTC).
-/// Only Spotify desktop sessions are watched — other players and browsers are
-/// ignored.
+/// Reads the current Spotify track through the Windows media API (SMTC) for
+/// Spotify Desktop (Win32 &amp; Microsoft Store) and Spotify Web PWAs. Other
+/// players and non-Spotify browser sessions are ignored.
 ///
 /// Every call into WinRT goes through <see cref="WinRtThread"/> and nowhere
 /// else - see the comment there for what happened when they did not.
 /// </summary>
 public sealed class MediaService
 {
+    /// <summary>One shared SMTC reader per process.</summary>
+    public static MediaService Shared { get; } = new();
+
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
+    private Task? _init;
 
     /// <summary>Fired (on a background thread) when the track or the state changes.</summary>
     public event Action? Changed;
@@ -23,7 +27,9 @@ public sealed class MediaService
     /// seconds, so the handler has to stay light.</summary>
     public event Action? TimelineChanged;
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => _init ??= InitializeOnceAsync();
+
+    private async Task InitializeOnceAsync()
     {
         // When starting with Windows, WinRT may not be ready yet - a transient
         // failure here left the widget with no track for the WHOLE session.
@@ -213,16 +219,15 @@ public sealed class MediaService
             or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed);
 
     private static bool IsSpotifySession(GlobalSystemMediaTransportControlsSession session) =>
-        (ReadSourceAppId(session) ?? "").Contains("spotify", StringComparison.OrdinalIgnoreCase);
+        SpotifySessionMatcher.IsSpotifyAppId(ReadSourceAppId(session));
 
     private void PickSession()
     {
         if (_manager == null) return;
         PinMediaModules();
 
-        // Spotify desktop only (classic installer & Microsoft Store). Other
-        // SMTC players and browser tabs are ignored; Spotify Web comes through
-        // BrowserBridge instead.
+        // Spotify desktop (classic installer & Microsoft Store) and Spotify Web
+        // PWAs only; other SMTC players and browser tabs are ignored.
         GlobalSystemMediaTransportControlsSession? chosen = null;
         try
         {
@@ -293,6 +298,14 @@ public sealed class MediaService
     /// captured when the session is chosen: it has no reason to change, and
     /// reading it on demand would mean calling WinRT from the UI thread.</summary>
     public string? SourceAppId => _sourceAppId;
+
+    public bool FocusCurrentSource(string? trackTitle = null)
+    {
+        string appId = _sourceAppId ?? "";
+        Diag.Log($"Focus source: appId='{appId}'");
+        try { return SourceActivator.Activate(appId, trackTitle); }
+        catch { return false; }
+    }
 
     /// <summary>Quick timeline read (no track properties and no cover art).
     /// Synchronous by contract - the window calls it from its own Task.Run -

@@ -484,22 +484,15 @@ internal sealed partial class WidgetWindow
         double used = BasePart + MinTextWidth + PlayBtn;
         if (avail < used) return false;
 
-        bool prev = false, next = false, likeSlot = false;
+        bool prev = false, next = false;
         Take(ref prev);
         Take(ref next);
-        Take(ref likeSlot);
 
-        bool showLike = likeSlot && _canLike;
-        double extraText = likeSlot && !showLike ? IconBtn : 0;
-        double minText = MinTextWidth + extraText;
-        double maxText = MaxTextWidth + extraText;
+        double text = Math.Max(MinTextWidth, Math.Min(MaxTextWidth, MinTextWidth + (avail - used)));
 
-        double text = Math.Max(minText, Math.Min(maxText, minText + (avail - used)));
-
-        bool visChanged = _showPrevSlot != prev || _showNextSlot != next || _showLikeSlot != showLike;
+        bool visChanged = _showPrevSlot != prev || _showNextSlot != next;
         _showPrevSlot = prev;
         _showNextSlot = next;
-        _showLikeSlot = likeSlot;
 
         if (visChanged || Math.Abs(_textWidthTarget - text) > 1)
         {

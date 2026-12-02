@@ -12,13 +12,8 @@ IUIAutomationElement
 IUIAutomationElementArray
 IUIAutomationCondition
 IUIAutomationCacheRequest
-IUIAutomationTreeWalker
-IUIAutomationExpandCollapsePattern
-IUIAutomationTogglePattern
-IUIAutomationInvokePattern
 UIA_PROPERTY_ID
 UIA_CONTROLTYPE_ID
-UIA_PATTERN_ID
 TreeScope
 
 D2D1CreateFactory

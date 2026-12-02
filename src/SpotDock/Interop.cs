@@ -20,7 +20,6 @@ internal static unsafe class Interop
     public const int WS_CAPTION = 0x00C00000;
 
     public const int SW_RESTORE = 9;
-    public const int SW_MINIMIZE = 6;
 
     [DllImport("user32.dll")]
     public static extern bool IsIconic(IntPtr hWnd);
@@ -163,13 +162,7 @@ internal static unsafe class Interop
     public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
     [DllImport("user32.dll")]
-    public static extern bool SetCursorPos(int x, int y);
-
-    [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT lpPoint);
-
-    [DllImport("user32.dll")]
-    public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowTextW")]
     private static extern int GetWindowTextW(IntPtr hWnd, char* lpString, int nMaxCount);
@@ -201,9 +194,6 @@ internal static unsafe class Interop
     [DllImport("user32.dll")]
     public static extern bool BringWindowToTop(IntPtr hWnd);
 
-    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
-    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
-
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
     {
@@ -234,9 +224,6 @@ internal static unsafe class Interop
         return ((ulong)SHAppBarMessage(4 /*ABM_GETSTATE*/, ref data) & 1 /*ABS_AUTOHIDE*/) != 0;
     }
 
-    public const byte VK_SHIFT = 0x10;
-    public const byte VK_MENU = 0x12;
-    public const byte VK_B = 0x42;
     public const byte VK_VOLUME_DOWN = 0xAE;
     public const byte VK_VOLUME_UP = 0xAF;
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
@@ -306,15 +293,6 @@ internal static unsafe class Interop
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    /// <summary>Allows another process to bring its window forward. Without
-    /// this Windows does not let the browser rise on a command from outside -
-    /// the window only flashes on the taskbar. ASFW_ANY lifts the restriction
-    /// for any process.</summary>
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern bool AllowSetForegroundWindow(int dwProcessId);
-
-    public const int ASFW_ANY = -1;
 
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -585,106 +563,6 @@ internal static unsafe class Interop
 
         IntPtr top = _fsTop;
         return top != IntPtr.Zero && CoversMonitorAsApp(top, monTray);
-    }
-
-    // ---------- Lightweight process presence checks (zero-LOH) ----------
-
-    private const uint TH32CS_SNAPPROCESS = 0x00000002;
-    private static readonly IntPtr INVALID_HANDLE_VALUE = new(-1);
-    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-    private const uint STILL_ACTIVE = 259;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PROCESSENTRY32W
-    {
-        public uint dwSize;
-        public uint cntUsage;
-        public uint th32ProcessID;
-        public IntPtr th32DefaultHeapID;
-        public uint th32ModuleID;
-        public uint cntThreads;
-        public uint th32ParentProcessID;
-        public int pcPriClassBase;
-        public uint dwFlags;
-        public fixed char szExeFile[260];
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
-
-    [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", SetLastError = true)]
-    private static extern bool Process32First(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
-
-    [DllImport("kernel32.dll", EntryPoint = "Process32NextW", SetLastError = true)]
-    private static extern bool Process32Next(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
-
-    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
-    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, char* lpExeName, ref uint lpdwSize);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
-
-    [ThreadStatic]
-    private static char[]? _imageNameBuf;
-
-    public static bool IsProcessAlive(uint pid, string expectedExeName)
-    {
-        if (pid == 0) return false;
-        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (h == IntPtr.Zero) return false;
-        try
-        {
-            if (!GetExitCodeProcess(h, out uint code) || code != STILL_ACTIVE)
-                return false;
-            var buf = _imageNameBuf ??= new char[512];
-            uint len = (uint)buf.Length;
-            fixed (char* p = buf)
-            {
-                if (!QueryFullProcessImageNameW(h, 0, p, ref len) || len == 0)
-                    return false;
-            }
-            ReadOnlySpan<char> full = buf.AsSpan(0, (int)Math.Min(len, buf.Length));
-            int slash = full.LastIndexOfAny('\\', '/');
-            ReadOnlySpan<char> fileName = slash >= 0 ? full[(slash + 1)..] : full;
-            return fileName.Equals(expectedExeName, StringComparison.OrdinalIgnoreCase);
-        }
-        finally
-        {
-            CloseHandle(h);
-        }
-    }
-
-    public static uint FindProcessIdByName(string exeName)
-    {
-        IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == INVALID_HANDLE_VALUE || snap == IntPtr.Zero)
-            return 0;
-        try
-        {
-            var entry = new PROCESSENTRY32W { dwSize = (uint)sizeof(PROCESSENTRY32W) };
-            if (!Process32First(snap, ref entry))
-                return 0;
-            do
-            {
-                ReadOnlySpan<char> name = new ReadOnlySpan<char>(entry.szExeFile, 260);
-                int nul = name.IndexOf('\0');
-                if (nul >= 0) name = name[..nul];
-                if (name.Equals(exeName, StringComparison.OrdinalIgnoreCase))
-                    return entry.th32ProcessID;
-            }
-            while (Process32Next(snap, ref entry));
-            return 0;
-        }
-        finally
-        {
-            CloseHandle(snap);
-        }
     }
 
     // ---------- NativeAOT Registry, Theme, Encoding, and MessageBox helpers ----------

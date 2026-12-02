@@ -39,7 +39,7 @@ internal sealed partial class WidgetWindow
     private const uint IDM_BRIGHTNESS_BASE = 2000;
     private static readonly int[] BrightnessPresets = { 20, 30, 40, 50, 60, 75, 90, 100 };
 
-    private enum HitZone { None, Root, Text, Like, Prev, PlayPause, Next, Progress }
+    private enum HitZone { None, Root, Text, Prev, PlayPause, Next, Progress }
 
     private static ushort _classAtom;
     private static WidgetWindow? _current;
@@ -67,8 +67,7 @@ internal sealed partial class WidgetWindow
         }
     }
 
-    private readonly MediaHub _media = MediaHub.Shared;
-    private readonly SpotifyUiaService _uia = new();
+    private readonly MediaService _media = MediaService.Shared;
     private readonly WidgetSettings _settings = WidgetSettings.Shared;
     private readonly LayeredSurface _surface = new();
     private readonly ScrubPillWindow _scrubPill = new();
@@ -85,7 +84,7 @@ internal sealed partial class WidgetWindow
     private Action? _mediaTimeline;
 
     // Layout & size
-    private const double MaxTextWidth = 96;
+    private const double MaxTextWidth = 123;
     private const double MinTextWidth = 60;
     private double _textWidthDip = MaxTextWidth;
     private double _textWidthTarget = MaxTextWidth;
@@ -96,9 +95,6 @@ internal sealed partial class WidgetWindow
 
     private bool _showPrevSlot;
     private bool _showNextSlot;
-    private bool _showLikeSlot;
-    private bool _canLike;
-    private bool? _liked;
 
     private double _dpiScale = 1.0;
     private int _winWidthPx = 1;
@@ -141,13 +137,11 @@ internal sealed partial class WidgetWindow
     // Track state
     private readonly TextFadeTransition _titleFade = new(UiStrings.IdleTitle);
     private readonly TextFadeTransition _artistFade = new(UiStrings.NothingPlaying);
+    private string _currentTrackTitle = "";
     private string _lastTrackKey = "";
     private bool _artDirty = true;
     private bool _refreshing;
     private bool _spotifyPresent;
-    private bool _spotifyProc;
-    private DateTime _spotifyProcAt = DateTime.MinValue;
-    private uint _spotifyPid;
     private DateTime _trackNullSince = DateTime.MinValue;
 
     private TimeSpan _duration;
@@ -155,14 +149,7 @@ internal sealed partial class WidgetWindow
     private DateTime _basePositionAt;
     private bool _isPlayingUi;
 
-    private bool? _uiaLiked;
-    private DateTime _lastUiaStateAt = DateTime.MinValue;
-    private bool _uiaDirty = true;
-    private int _settleToken;
-    private bool _lastStateFresh = true;
-
     private DateTime _playToggledAt = DateTime.MinValue;
-    private DateTime _likedOptimisticAt = DateTime.MinValue;
     private DateTime _seekAt = DateTime.MinValue;
 
     // Interaction state
@@ -200,7 +187,7 @@ internal sealed partial class WidgetWindow
         public long StartMs;
     }
 
-    private HoverAnim _likeHover, _prevHover, _playHover, _nextHover;
+    private HoverAnim _prevHover, _playHover, _nextHover;
 
     // Album art crossfade
     private IntPtr _artBase;
@@ -226,12 +213,7 @@ internal sealed partial class WidgetWindow
     private long _washPlayStartMs;
     private const double WashPlayFadeMs = 260;
 
-    // Like & Next pop scale
-    private float _likeScale = 1f;
-    private bool _likePopAnimating;
-    private bool _likePopAdd;
-    private long _likePopStartMs;
-
+    // Next pop scale
     private float _nextScale = 1f;
     private float _nextScaleFrom = 1f;
     private float _nextScaleTarget = 1f;
@@ -352,7 +334,6 @@ internal sealed partial class WidgetWindow
         _mediaChanged = () =>
         {
             _artDirty = true;
-            _uiaDirty = true;
             UiThread.Post(() => _ = RefreshTrackAsync());
         };
         _mediaTimeline = () => UiThread.Post(RefreshTimeline);
@@ -413,8 +394,6 @@ internal sealed partial class WidgetWindow
         if (!_settings.ShowArt)
         {
             SetAlbumArt(IntPtr.Zero);
-            if (!_settings.AdaptiveColors)
-                _media.ClearArtCache();
         }
         UpdateAdaptiveTarget(animate: true);
         ApplyOpacity(animate: false);
@@ -428,7 +407,6 @@ internal sealed partial class WidgetWindow
     private double ComputeWindowWidthDip()
     {
         double w = 1 + (_settings.ShowArt ? 34 + 9 : 0) + _textWidthDip + 3;
-        if (_showLikeSlot && _canLike) w += 27;
         if (_showPrevSlot) w += 27;
         w += 25; // Play/Pause
         if (_showNextSlot) w += 27;
@@ -458,33 +436,6 @@ internal sealed partial class WidgetWindow
 
     private bool AcceptPlayingState(bool incoming) =>
         incoming == _isPlayingUi || DateTime.UtcNow - _playToggledAt > TimeSpan.FromSeconds(2);
-
-    private void SetCanLike(bool canLike)
-    {
-        if (_canLike == canLike) return;
-        _canLike = canLike;
-        UpdatePosition();
-    }
-
-    private void RefreshSpotifyPresence()
-    {
-        if (_media.IsSpotifySmtcSource)
-        {
-            _spotifyProc = true;
-            _spotifyProcAt = DateTime.UtcNow;
-            return;
-        }
-        if (DateTime.UtcNow - _spotifyProcAt < TimeSpan.FromSeconds(10))
-            return;
-        _spotifyProcAt = DateTime.UtcNow;
-        if (_spotifyPid != 0 && Interop.IsProcessAlive(_spotifyPid, "Spotify.exe"))
-        {
-            _spotifyProc = true;
-            return;
-        }
-        _spotifyPid = Interop.FindProcessIdByName("Spotify.exe");
-        _spotifyProc = _spotifyPid != 0;
-    }
 
     private async Task RefreshTrackAsync()
     {
@@ -519,11 +470,10 @@ internal sealed partial class WidgetWindow
 
             if (!_spotifyPresent)
             {
+                _currentTrackTitle = "";
                 _lastTrackKey = "";
                 _titleFade.SetImmediate(UiStrings.IdleTitle);
                 _artistFade.SetImmediate(UiStrings.NothingPlaying);
-                _liked = null;
-                SetCanLike(false);
                 SetAlbumArt(IntPtr.Zero);
                 _rawAccent = null;
                 UpdateAdaptiveTarget(animate: false);
@@ -535,7 +485,8 @@ internal sealed partial class WidgetWindow
                 return;
             }
 
-            _duration = track!.Duration;
+            _currentTrackTitle = track!.Title;
+            _duration = track.Duration;
             if (AcceptPlayingState(track.IsPlaying))
             {
                 TimeSpan pos = track.Position;
@@ -578,50 +529,11 @@ internal sealed partial class WidgetWindow
             bool keyChanged = key != _lastTrackKey;
             if (keyChanged)
             {
-                _likedOptimisticAt = DateTime.MinValue;
                 if (_scrubbing)
                     CancelScrub(keepHoverIfOver: false);
                 else if (_progressHovered && _scrubPill.IsVisible && _duration > TimeSpan.Zero)
                     UpdateScrubPill(_hoverFraction);
             }
-
-            if (_media.IsSpotifySmtcSource)
-                RefreshSpotifyPresence();
-            else
-                _spotifyProc = false;
-
-            bool desktopSpotify = _media.IsSpotifySmtcSource && _spotifyProc;
-            bool canLike = _media.BrowserSourceActive
-                ? _media.BrowserCanLike
-                : desktopSpotify;
-            SetCanLike(canLike);
-
-            if (desktopSpotify && (keyChanged || _uiaDirty || DateTime.UtcNow - _lastUiaStateAt > TimeSpan.FromSeconds(5)))
-            {
-                _uiaDirty = false;
-                var state = (Liked: (bool?)null, Fresh: false);
-                try { state = await Task.Run(() => _uia.GetState(track.Title)).WaitAsync(TimeSpan.FromSeconds(8)); }
-                catch (TimeoutException) { }
-                if (_closed) return;
-                _lastStateFresh = state.Fresh;
-                _uiaLiked = state.Fresh ? state.Liked : null;
-                _lastUiaStateAt = DateTime.UtcNow;
-            }
-            if (desktopSpotify && keyChanged)
-                _ = SettleStateAsync();
-
-            bool? liked = desktopSpotify ? _uiaLiked : null;
-            if (_media.BrowserSourceActive)
-            {
-                liked = _media.BrowserLiked;
-                if (liked != _liked && DateTime.UtcNow - _likedOptimisticAt < TimeSpan.FromSeconds(2.5))
-                    liked = _liked;
-            }
-            if (!_media.BrowserSourceActive && liked == false &&
-                DateTime.UtcNow - _likedOptimisticAt < TimeSpan.FromSeconds(8))
-                liked = true;
-            _liked = liked;
-            InvalidateRender();
 
             bool needArt = _settings.ShowArt || _settings.AdaptiveColors;
             if (needArt && (keyChanged || _artDirty))
@@ -752,19 +664,6 @@ internal sealed partial class WidgetWindow
     {
         await Task.Delay(350);
         if (!_closed) UiThread.Post(() => _ = RefreshTrackAsync());
-    }
-
-    private async Task SettleStateAsync()
-    {
-        int token = ++_settleToken;
-        for (int i = 0; i < 12; i++)
-        {
-            await Task.Delay(500);
-            if (_closed || token != _settleToken) return;
-            _uiaDirty = true;
-            await RefreshTrackAsync();
-            if (_lastStateFresh) return;
-        }
     }
 
     // ---------- Theme ----------

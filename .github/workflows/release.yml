@@ -61,14 +61,6 @@ jobs:
           $version = "$($nextVer.Major).$($nextVer.Minor).$($nextVer.Build)"
           $tag = "v$version"
 
-          $manifest = Get-Content src/spotdock-bridge/manifest.json -Raw | ConvertFrom-Json
-          if ($manifest.version -ne $version) {
-            $prevManifestVersion = $manifest.version
-            $manifest.version = $version
-            $manifest | ConvertTo-Json -Depth 10 | Set-Content src/spotdock-bridge/manifest.json -Encoding utf8
-            Write-Host "Synced src/spotdock-bridge/manifest.json version from $prevManifestVersion to $version for packaging."
-          }
-
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           Write-Host "Build version: $version (tag: $tag)"

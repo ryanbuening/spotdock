@@ -116,7 +116,6 @@ internal struct WidgetRenderState
     public bool ShowArt;
     public bool ShowProgress;
     public double TextWidthDip;
-    public bool ShowLike;
     public bool ShowPrev;
     public bool ShowNext;
     public string Title;
@@ -131,14 +130,10 @@ internal struct WidgetRenderState
     public float ArtBaseOpacity;
     public float ArtTopOpacity;
     public bool IsPlaying;
-    public bool? Liked;
-    public float LikeScale;
     public float NextScale;
-    public float LikeHover;
     public float PrevHover;
     public float PlayHover;
     public float NextHover;
-    public bool LikePressed;
     public bool PrevPressed;
     public bool PlayPressed;
     public bool NextPressed;
@@ -169,8 +164,6 @@ internal sealed unsafe class D2DRenderer : IDisposable
     private ID2D1PathGeometry* _pauseGeo;
     private ID2D1PathGeometry* _prevGeo;
     private ID2D1PathGeometry* _nextGeo;
-    private ID2D1PathGeometry* _addCircleGeo;
-    private ID2D1PathGeometry* _checkCircleGeo;
 
     private IDWriteFactory* _dwriteFactory;
     private IDWriteTextFormat* _titleEllipsisFormat;
@@ -308,29 +301,6 @@ internal sealed unsafe class D2DRenderer : IDisposable
             sink->AddLine(new D2D_POINT_2F { x = 5, y = 20 });
             sink->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_CLOSED);
         });
-
-        _addCircleGeo = BuildPath(sink =>
-        {
-            sink->SetFillMode(D2D1_FILL_MODE.D2D1_FILL_MODE_ALTERNATE);
-            AddCircleFigure(sink, 8f, 8f, 8f);
-            AddCircleFigure(sink, 8f, 8f, 6.65f);
-            AddRectFigure(sink, 7.325f, 4.25f, 8.675f, 11.75f);
-            AddRectFigure(sink, 4.25f, 7.325f, 11.75f, 8.675f);
-        });
-
-        _checkCircleGeo = BuildPath(sink =>
-        {
-            sink->SetFillMode(D2D1_FILL_MODE.D2D1_FILL_MODE_ALTERNATE);
-            AddCircleFigure(sink, 8f, 8f, 8f);
-
-            sink->BeginFigure(new D2D_POINT_2F { x = 11.75f, y = 6.03f }, D2D1_FIGURE_BEGIN.D2D1_FIGURE_BEGIN_FILLED);
-            sink->AddLine(new D2D_POINT_2F { x = 6.22f, y = 11.53f });
-            sink->AddLine(new D2D_POINT_2F { x = 3.75f, y = 9.06f });
-            sink->AddLine(new D2D_POINT_2F { x = 4.81f, y = 8.00f });
-            sink->AddLine(new D2D_POINT_2F { x = 6.22f, y = 9.41f });
-            sink->AddLine(new D2D_POINT_2F { x = 10.69f, y = 4.97f });
-            sink->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_CLOSED);
-        });
     }
 
     private delegate void SinkBuilder(ID2D1GeometrySink* sink);
@@ -357,29 +327,6 @@ internal sealed unsafe class D2DRenderer : IDisposable
         sink->AddLine(new D2D_POINT_2F { x = r, y = t });
         sink->AddLine(new D2D_POINT_2F { x = r, y = b });
         sink->AddLine(new D2D_POINT_2F { x = l, y = b });
-        sink->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_CLOSED);
-    }
-
-    private static void AddCircleFigure(ID2D1GeometrySink* sink, float cx, float cy, float r)
-    {
-        sink->BeginFigure(new D2D_POINT_2F { x = cx - r, y = cy }, D2D1_FIGURE_BEGIN.D2D1_FIGURE_BEGIN_FILLED);
-        var sz = new D2D_SIZE_F { width = r, height = r };
-        sink->AddArc(new D2D1_ARC_SEGMENT
-        {
-            point = new D2D_POINT_2F { x = cx + r, y = cy },
-            size = sz,
-            rotationAngle = 0,
-            sweepDirection = D2D1_SWEEP_DIRECTION.D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            arcSize = D2D1_ARC_SIZE.D2D1_ARC_SIZE_SMALL,
-        });
-        sink->AddArc(new D2D1_ARC_SEGMENT
-        {
-            point = new D2D_POINT_2F { x = cx - r, y = cy },
-            size = sz,
-            rotationAngle = 0,
-            sweepDirection = D2D1_SWEEP_DIRECTION.D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            arcSize = D2D1_ARC_SIZE.D2D1_ARC_SIZE_SMALL,
-        });
         sink->EndFigure(D2D1_FIGURE_END.D2D1_FIGURE_END_CLOSED);
     }
 
@@ -643,19 +590,6 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
                 DrawTextStack(x, yTop, in s, op);
                 x += (float)s.TextWidthDip + 3f;
-
-                if (s.ShowLike)
-                {
-                    DrawIconButton(x, yTop, s.LikeHover, s.LikePressed, s.LightTheme, op);
-                    uint likeColor = s.Liked == true
-                        ? 0xFF1ED760u
-                        : (s.Liked == false ? (s.LightTheme ? 0xFF000000u : 0xFFFFFFFFu) : (s.LightTheme ? 0x66000000u : 0x66FFFFFFu));
-                    DrawVectorIcon(
-                        s.Liked == true ? _checkCircleGeo : _addCircleGeo,
-                        16f, 12.5f, x + 12.5f, yTop + 17f, s.LikeScale,
-                        filled: true, stroked: false, likeColor, op);
-                    x += 27f;
-                }
 
                 if (s.ShowPrev)
                 {
@@ -1190,8 +1124,6 @@ internal sealed unsafe class D2DRenderer : IDisposable
         if (_pauseGeo != null) { _pauseGeo->Release(); _pauseGeo = null; }
         if (_prevGeo != null) { _prevGeo->Release(); _prevGeo = null; }
         if (_nextGeo != null) { _nextGeo->Release(); _nextGeo = null; }
-        if (_addCircleGeo != null) { _addCircleGeo->Release(); _addCircleGeo = null; }
-        if (_checkCircleGeo != null) { _checkCircleGeo->Release(); _checkCircleGeo = null; }
 
         if (_tabularTypography != null) { _tabularTypography->Release(); _tabularTypography = null; }
         if (_titleEllipsisFormat != null) { _titleEllipsisFormat->Release(); _titleEllipsisFormat = null; }

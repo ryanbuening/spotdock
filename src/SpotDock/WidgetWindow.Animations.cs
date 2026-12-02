@@ -224,7 +224,6 @@ internal sealed partial class WidgetWindow
         long now = NowMs();
         switch (zone)
         {
-            case HitZone.Like: StartHover(ref _likeHover, target, now); break;
             case HitZone.Prev: StartHover(ref _prevHover, target, now); break;
             case HitZone.PlayPause: StartHover(ref _playHover, target, now); break;
             case HitZone.Next: StartHover(ref _nextHover, target, now); break;
@@ -238,14 +237,6 @@ internal sealed partial class WidgetWindow
         anim.Target = target;
         anim.StartMs = now;
         anim.Animating = true;
-        EnsureAnimTimer();
-    }
-
-    private void PopLikeIcon(bool add)
-    {
-        _likePopAdd = add;
-        _likePopStartMs = NowMs();
-        _likePopAnimating = true;
         EnsureAnimTimer();
     }
 
@@ -378,8 +369,8 @@ internal sealed partial class WidgetWindow
         bool any = _opacityAnimating || _textWidthAnimating || _artAnimating ||
                    _titleFade.IsAnimating || _artistFade.IsAnimating ||
                    _accentAnimating || _washPlayAnimating ||
-                   _likeHover.Animating || _prevHover.Animating || _playHover.Animating || _nextHover.Animating ||
-                   _likePopAnimating || _nextScaleAnimating ||
+                   _prevHover.Animating || _playHover.Animating || _nextHover.Animating ||
+                   _nextScaleAnimating ||
                    _marqueeRunning || _marqueeReturning ||
                    _progressHeightAnimating || _slideAnimating || _rideAnimating;
         if (!any && _animTimerRunning && _hwnd != HWND.Null)
@@ -403,7 +394,6 @@ internal sealed partial class WidgetWindow
             needRender = true;
         }
 
-        needRender |= StepHover(ref _likeHover, now);
         needRender |= StepHover(ref _prevHover, now);
         needRender |= StepHover(ref _playHover, now);
         needRender |= StepHover(ref _nextHover, now);
@@ -458,50 +448,6 @@ internal sealed partial class WidgetWindow
         {
             var (changed, _) = _artistFade.Step(now);
             if (changed) needRender = true;
-        }
-
-        if (_likePopAnimating)
-        {
-            double elapsed = now - _likePopStartMs;
-            if (_likePopAdd)
-            {
-                if (elapsed < 115)
-                    _likeScale = (float)(1.0 + (0.7 - 1.0) * (elapsed / 115.0));
-                else if (elapsed < 300)
-                {
-                    double t = (elapsed - 115.0) / 185.0;
-                    double e = 1 - Math.Pow(1 - t, 2);
-                    _likeScale = (float)(0.7 + (1.35 - 0.7) * e);
-                }
-                else if (elapsed < 550)
-                {
-                    double t = (elapsed - 300.0) / 250.0;
-                    double e = 1 - Math.Pow(1 - t, 2);
-                    _likeScale = (float)(1.35 + (1.0 - 1.35) * e);
-                }
-                else
-                {
-                    _likeScale = 1f;
-                    _likePopAnimating = false;
-                }
-            }
-            else
-            {
-                if (elapsed < 150)
-                    _likeScale = (float)(1.0 + (0.75 - 1.0) * (elapsed / 150.0));
-                else if (elapsed < 430)
-                {
-                    double t = (elapsed - 150.0) / 280.0;
-                    double e = 1 - Math.Pow(1 - t, 2);
-                    _likeScale = (float)(0.75 + (1.0 - 0.75) * e);
-                }
-                else
-                {
-                    _likeScale = 1f;
-                    _likePopAnimating = false;
-                }
-            }
-            needRender = true;
         }
 
         if (_nextScaleAnimating)
@@ -678,7 +624,6 @@ internal sealed partial class WidgetWindow
             ShowArt = _settings.ShowArt,
             ShowProgress = ShowProgressBar,
             TextWidthDip = _textWidthDip,
-            ShowLike = _showLikeSlot && _canLike,
             ShowPrev = _showPrevSlot,
             ShowNext = _showNextSlot,
             Title = _titleFade.DisplayedText,
@@ -693,14 +638,10 @@ internal sealed partial class WidgetWindow
             ArtBaseOpacity = _artBaseOpacity,
             ArtTopOpacity = _artTopOpacity,
             IsPlaying = _isPlayingUi,
-            Liked = _liked,
-            LikeScale = _likeScale,
             NextScale = _nextScale,
-            LikeHover = _likeHover.Value,
             PrevHover = _prevHover.Value,
             PlayHover = _playHover.Value,
             NextHover = _nextHover.Value,
-            LikePressed = _pressedButton == HitZone.Like,
             PrevPressed = _pressedButton == HitZone.Prev,
             PlayPressed = _pressedButton == HitZone.PlayPause,
             NextPressed = _pressedButton == HitZone.Next,

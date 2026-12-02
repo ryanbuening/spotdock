@@ -26,11 +26,6 @@ internal sealed partial class WidgetWindow
         if (xDip >= x && xDip < x + _textWidthDip) return HitZone.Text;
         x += _textWidthDip + 3;
 
-        if (_showLikeSlot && _canLike)
-        {
-            if (xDip >= x && xDip < x + 25) return HitZone.Like;
-            x += 27;
-        }
         if (_showPrevSlot)
         {
             if (xDip >= x && xDip < x + 25) return HitZone.Prev;
@@ -113,7 +108,7 @@ internal sealed partial class WidgetWindow
         }
 
         // Icon button hover
-        HitZone btn = zone is HitZone.Like or HitZone.Prev or HitZone.PlayPause or HitZone.Next
+        HitZone btn = zone is HitZone.Prev or HitZone.PlayPause or HitZone.Next
             ? zone : HitZone.None;
         if (btn != _hoveredButton)
         {
@@ -240,7 +235,7 @@ internal sealed partial class WidgetWindow
             return;
         }
 
-        if (zone is HitZone.Like or HitZone.Prev or HitZone.PlayPause or HitZone.Next)
+        if (zone is HitZone.Prev or HitZone.PlayPause or HitZone.Next)
         {
             _pressedButton = zone;
             PInvoke.SetCapture(_hwnd);
@@ -332,7 +327,6 @@ internal sealed partial class WidgetWindow
                         case HitZone.PlayPause: await DoPlayPauseAsync(); break;
                         case HitZone.Next: await _media.NextAsync(); break;
                         case HitZone.Prev: await _media.PreviousAsync(); break;
-                        case HitZone.Like: await DoLikeAsync(); break;
                     }
                 }
                 return;
@@ -343,10 +337,7 @@ internal sealed partial class WidgetWindow
                 _pressed = false;
                 if (PInvoke.GetCapture() == _hwnd) PInvoke.ReleaseCapture();
                 if (HitTestDip(xDip, yDip) != HitZone.None)
-                {
-                    if (!_media.FocusCurrentSource())
-                        SpotifyActions.FocusRunningSpotifyWindow();
-                }
+                    _media.FocusCurrentSource(_currentTrackTitle);
             }
         }
         catch (Exception ex)
@@ -407,42 +398,6 @@ internal sealed partial class WidgetWindow
         InvalidateRender();
         RenderNow();
         await _media.TogglePlayPauseAsync();
-    }
-
-    private async Task DoLikeAsync()
-    {
-        if (_media.BrowserSourceActive)
-        {
-            if (!_media.BrowserCanLike) return;
-            bool add = _liked != true;
-            _liked = add;
-            _likedOptimisticAt = DateTime.UtcNow;
-            PopLikeIcon(add);
-            InvalidateRender();
-            RenderNow();
-            _media.ToggleBrowserLike();
-            return;
-        }
-
-        if (!_spotifyProc || !_media.IsSpotifySmtcSource || _liked == true) return;
-        _liked = true;
-        _likedOptimisticAt = DateTime.UtcNow;
-        PopLikeIcon(true);
-        InvalidateRender();
-        RenderNow();
-
-        bool ok = await Task.Run(() => _uia.AddToFavorites());
-        if (!ok)
-            await Task.Run(() => _uia.AddToFavoritesByClick());
-        _ = ReconcileLikeLaterAsync();
-    }
-
-    private async Task ReconcileLikeLaterAsync()
-    {
-        await Task.Delay(4000);
-        if (_closed) return;
-        _uiaDirty = true;
-        UiThread.Post(() => _ = RefreshTrackAsync());
     }
 
 }
