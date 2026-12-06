@@ -633,14 +633,11 @@ internal sealed partial class WidgetWindow
         InvalidateRender();
     }
 
-    private async void RefreshTimeline()
+    private void RefreshTimeline()
     {
         try
         {
-            (TimeSpan Position, TimeSpan Duration, bool IsPlaying, DateTime PositionAtUtc)? tlMaybe = null;
-            try { tlMaybe = await Task.Run(() => _media.GetTimeline()).WaitAsync(TimeSpan.FromSeconds(3)); }
-            catch (TimeoutException) { }
-            if (_closed || tlMaybe is not { } tl) return;
+            if (_closed || _media.GetTimeline() is not { } tl) return;
             if (DateTime.UtcNow - _seekAt < TimeSpan.FromSeconds(3) && tl.PositionAtUtc < _seekAt)
                 return;
             _duration = tl.Duration;

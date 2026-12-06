@@ -27,6 +27,7 @@ websites.
 | File | Role |
 |---|---|
 | `src/SpotDock/MediaService.cs` | Shared Windows SMTC reader (`MediaService.Shared`) filtered to Spotify Desktop & PWA sessions |
+| `src/SpotDock/SessionSnapshotCache.cs` | Lock-free per-session cache of SMTC playback and timeline snapshots updated inside serialized callbacks |
 | `src/SpotDock/SpotifySessionMatcher.cs` | Pure Spotify SMTC app-ID classification (`IsSpotifyDesktopAppId`, `IsSpotifyPwaAppId`, `IsSpotifyAppId`) |
 | `src/SpotDock/SourceActivator.cs` | A click on the title reveals the running Spotify Desktop or Spotify PWA window |
 | `src/SpotDock/WidgetWindow.cs` | Win32 layered taskbar window, positioning, animations, input, and native context menu |
@@ -117,6 +118,22 @@ websites.
   finalizer, so releasing needs no cross-apartment marshaling. On its own this did
   not fix the crash above (verified), but binding WinRT objects to temporary pool
   threads is wrong, and there is no reason to bring it back.
+- **`Windows.Media.MediaControl.dll` has a lock-free race on cached session properties.**
+  `GlobalSystemMediaTransportControlsSessionImpl::OnMediaPlaybackDataChangedEvent`
+  queues its `WorkItem` via `SHTaskPoolQueueTask(3 /*MTA*/, 2 /*TO_SERIALIZED*/,
+  m_uniqueContext, ...)`, so moving `WinRtThread` to STA does not prevent it:
+  `WorkItem` always runs on an `SHCore` MTA worker thread and swaps
+  `m_playbackInfo` (`[session+0x70]`) and `m_timelineProperties`
+  (`[session+0x78]`) without a lock (`old->Release()` races with concurrent
+  `GetTimelineProperties()` / `GetPlaybackInfo()` calls, causing `0xC0000005`
+  in WRL `RuntimeClassImpl::Release`). Because `TO_SERIALIZED` + per-session
+  `m_uniqueContext` serializes all `WorkItem` executions for a session and each
+  `WorkItem` fires `PlaybackInfoChanged`, `TimelinePropertiesChanged`, and
+  `MediaPropertiesChanged` synchronously before the next `WorkItem` runs,
+  `MediaService` reads `GetPlaybackInfo()` and `GetTimelineProperties()` inside
+  those serialized callbacks into `SessionSnapshotCache` (plus at most a
+  one-time discovery seed when unset) and never calls them from `GetTimeline()`,
+  `GetTrackAsync()`, or steady-state `PickSession()`.
 - **The Windows 11 taskbar is drawn in XAML**, so classic `WinEvent`s never arrive
   for its buttons. The Start and weather positions are tracked by polling UIA
   with cached element references.

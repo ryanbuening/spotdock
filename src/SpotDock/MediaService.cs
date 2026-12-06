@@ -1,3 +1,4 @@
+using Windows.Foundation;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -8,16 +9,36 @@ namespace SpotDock;
 /// Spotify Desktop (Win32 &amp; Microsoft Store) and Spotify Web PWAs. Other
 /// players and non-Spotify browser sessions are ignored.
 ///
-/// Every call into WinRT goes through <see cref="WinRtThread"/> and nowhere
-/// else - see the comment there for what happened when they did not.
+/// Every WinRT call goes through <see cref="WinRtThread"/> except playback and
+/// timeline property reads, which are performed synchronously inside each
+/// session's serialized SHCore event callbacks into <see cref="SessionSnapshotCache"/>
+/// (see AGENTS.md for why off-callback GetTimelineProperties/GetPlaybackInfo
+/// races inside Windows.Media.MediaControl.dll).
 /// </summary>
 public sealed class MediaService
 {
     /// <summary>One shared SMTC reader per process.</summary>
     public static MediaService Shared { get; } = new();
 
+    private sealed class WatchedSession
+    {
+        public GlobalSystemMediaTransportControlsSession Session { get; }
+        public string? SourceAppId { get; }
+        public SessionSnapshotCache Cache { get; } = new();
+        public TypedEventHandler<GlobalSystemMediaTransportControlsSession, PlaybackInfoChangedEventArgs>? PlaybackHandler;
+        public TypedEventHandler<GlobalSystemMediaTransportControlsSession, TimelinePropertiesChangedEventArgs>? TimelineHandler;
+        public TypedEventHandler<GlobalSystemMediaTransportControlsSession, MediaPropertiesChangedEventArgs>? MediaHandler;
+        public int Unsubscribed;
+
+        public WatchedSession(GlobalSystemMediaTransportControlsSession session, string? sourceAppId)
+        {
+            Session = session;
+            SourceAppId = sourceAppId;
+        }
+    }
+
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
-    private GlobalSystemMediaTransportControlsSession? _session;
+    private volatile WatchedSession? _sessionEntry;
     private Task? _init;
 
     /// <summary>Fired (on a background thread) when the track or the state changes.</summary>
@@ -77,29 +98,61 @@ public sealed class MediaService
     {
         // Short wait: this runs while the app is closing, and a session that
         // hangs must not hold the exit back
-        try { WinRtThread.Run(() => { UnwatchAll(); Unsubscribe(Swap(null)); }).Wait(1500); } catch { }
+        try
+        {
+            WinRtThread.Run(() =>
+            {
+                var current = SwapSessionEntry(null);
+                UnwatchAll();
+                if (current != null)
+                    UnsubscribeEntry(current);
+            }).Wait(1500);
+        }
+        catch { }
     }
 
-    /// <summary>Puts a new session in place and hands back the old one. Only
-    /// ever called on the WinRT thread, and that is what serializes the swaps:
-    /// two bursts of session events used to interleave and either duplicate
-    /// subscriptions or leave handlers pinned to a dead session.</summary>
-    private GlobalSystemMediaTransportControlsSession? Swap(GlobalSystemMediaTransportControlsSession? next)
+    /// <summary>Puts a new session entry in place and hands back the old one.
+    /// Only ever called on the WinRT thread, and that is what serializes the
+    /// swaps: two bursts of session events used to interleave and either
+    /// duplicate subscriptions or leave handlers pinned to a dead session.</summary>
+    private WatchedSession? SwapSessionEntry(WatchedSession? next)
     {
-        var old = _session;
-        _session = next;
+        var old = _sessionEntry;
+        _sessionEntry = next;
         return old;
     }
 
-    private void Unsubscribe(GlobalSystemMediaTransportControlsSession? session)
+    private static void UnsubscribeMedia(WatchedSession? entry)
     {
-        if (session == null) return;
-        try
+        if (entry == null) return;
+        var handler = entry.MediaHandler;
+        entry.MediaHandler = null;
+        if (handler != null)
         {
-            session.MediaPropertiesChanged -= OnMediaPropertiesChanged;
-            session.TimelinePropertiesChanged -= OnTimelineChanged;
+            try { entry.Session.MediaPropertiesChanged -= handler; } catch { }
         }
-        catch { }
+    }
+
+    private static void UnsubscribeEntry(WatchedSession? entry)
+    {
+        if (entry == null) return;
+        Volatile.Write(ref entry.Unsubscribed, 1);
+
+        var playback = entry.PlaybackHandler;
+        entry.PlaybackHandler = null;
+        if (playback != null)
+        {
+            try { entry.Session.PlaybackInfoChanged -= playback; } catch { }
+        }
+
+        var timeline = entry.TimelineHandler;
+        entry.TimelineHandler = null;
+        if (timeline != null)
+        {
+            try { entry.Session.TimelinePropertiesChanged -= timeline; } catch { }
+        }
+
+        UnsubscribeMedia(entry);
     }
 
     /// <summary>
@@ -113,31 +166,42 @@ public sealed class MediaService
     /// playback started. That is exactly how the widget missed AIMP starting
     /// and kept showing the browser tab.
     /// </summary>
-    private readonly List<GlobalSystemMediaTransportControlsSession> _watched = new();
+    private readonly List<WatchedSession> _watched = new();
 
     private void Rewatch(IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions)
     {
         for (int i = _watched.Count - 1; i >= 0; i--)
         {
             var old = _watched[i];
-            if (sessions.Contains(old)) continue;
-            try { old.PlaybackInfoChanged -= OnAnyPlaybackInfoChanged; } catch { }
+            if (sessions.Contains(old.Session)) continue;
+            UnsubscribeEntry(old);
             _watched.RemoveAt(i);
         }
         foreach (var s in sessions)
         {
-            if (_watched.Contains(s)) continue;
-            try { s.PlaybackInfoChanged += OnAnyPlaybackInfoChanged; } catch { }
-            _watched.Add(s);
+            if (_watched.Any(w => Equals(w.Session, s))) continue;
+
+            var entry = new WatchedSession(s, ReadSourceAppId(s));
+            entry.PlaybackHandler = (sender, _) => OnWatchedPlaybackInfoChanged(entry, sender);
+            entry.TimelineHandler = (sender, _) => OnWatchedTimelineChanged(entry, sender);
+
+            try { s.PlaybackInfoChanged += entry.PlaybackHandler; }
+            catch { entry.PlaybackHandler = null; }
+
+            try { s.TimelinePropertiesChanged += entry.TimelineHandler; }
+            catch { entry.TimelineHandler = null; }
+
+            if (!entry.Cache.HasPlaybackState)
+                TrySeedPlayback(entry, s);
+
+            _watched.Add(entry);
         }
     }
 
     private void UnwatchAll()
     {
-        foreach (var s in _watched)
-        {
-            try { s.PlaybackInfoChanged -= OnAnyPlaybackInfoChanged; } catch { }
-        }
+        foreach (var entry in _watched)
+            UnsubscribeEntry(entry);
         _watched.Clear();
     }
 
@@ -193,30 +257,42 @@ public sealed class MediaService
         }
     }
 
-    private static GlobalSystemMediaTransportControlsSessionPlaybackStatus? Status(
-        GlobalSystemMediaTransportControlsSession session)
+    private static SessionSnapshotCache.PlaybackState MapPlaybackStatus(
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus? status) => status switch
     {
-        try { return session.GetPlaybackInfo()?.PlaybackStatus; }
-        catch { return null; }
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed => SessionSnapshotCache.PlaybackState.Closed,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Opened => SessionSnapshotCache.PlaybackState.Opened,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing => SessionSnapshotCache.PlaybackState.Changing,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped => SessionSnapshotCache.PlaybackState.Stopped,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing => SessionSnapshotCache.PlaybackState.Playing,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused => SessionSnapshotCache.PlaybackState.Paused,
+        _ => SessionSnapshotCache.PlaybackState.Unknown,
+    };
+
+    private static void TrySeedPlayback(
+        WatchedSession entry, GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            var pi = session.GetPlaybackInfo();
+            if (pi != null)
+                entry.Cache.TrySeedPlayback(MapPlaybackStatus(pi.PlaybackStatus));
+        }
+        catch { }
     }
 
-    /// <summary>
-    /// A session that has something to show.
-    ///
-    /// After finishing, an app leaves its session in the Stopped state and it
-    /// never goes away. The widget took the "current one according to Windows"
-    /// without looking at the state, and a listened-to voice message in
-    /// Telegram (AyuGram) hung on the taskbar for hours: "Voice message at
-    /// 19:21", status = Stopped, zero duration. Closed is the same thing, the session is
-    /// already closed.
-    ///
-    /// The intermediate Opened and Changing are deliberately considered valid:
-    /// Changing flashes by on every track change, and the widget would blink
-    /// empty.
-    /// </summary>
-    private static bool HasSomethingToShow(GlobalSystemMediaTransportControlsSession session) =>
-        Status(session) is not (GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped
-            or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed);
+    private static void TrySeedTimeline(
+        WatchedSession entry, GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            var tl = session.GetTimelineProperties();
+            if (tl != null)
+                entry.Cache.TrySeedTimeline(
+                    tl.Position, tl.EndTime - tl.StartTime, tl.LastUpdatedTime.UtcDateTime);
+        }
+        catch { }
+    }
 
     private static bool IsSpotifySession(GlobalSystemMediaTransportControlsSession session) =>
         SpotifySessionMatcher.IsSpotifyAppId(ReadSourceAppId(session));
@@ -228,7 +304,7 @@ public sealed class MediaService
 
         // Spotify desktop (classic installer & Microsoft Store) and Spotify Web
         // PWAs only; other SMTC players and browser tabs are ignored.
-        GlobalSystemMediaTransportControlsSession? chosen = null;
+        WatchedSession? chosen = null;
         try
         {
             var all = _manager.GetSessions();
@@ -238,32 +314,32 @@ public sealed class MediaService
             Rewatch(spotify);
             // Finished sessions do not go into the selection - see
             // HasSomethingToShow
-            var active = spotify.Where(HasSomethingToShow).ToList();
-            chosen = active.FirstOrDefault(s =>
-                         Status(s) == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                     ?? active.FirstOrDefault();
+            chosen = _watched.FirstOrDefault(w => w.Cache.HasSomethingToShow && w.Cache.IsPlaying)
+                     ?? _watched.FirstOrDefault(w => w.Cache.HasSomethingToShow);
         }
         catch (Exception ex)
         {
             Diag.Once("get-sessions", "Reading media sessions failed: " + ex.Message);
         }
 
-        if (Equals(_session, chosen))
+        if (ReferenceEquals(_sessionEntry, chosen))
         {
             if (chosen == null) Changed?.Invoke();
             return;
         }
 
-        Unsubscribe(Swap(chosen));
+        UnsubscribeMedia(SwapSessionEntry(chosen));
         // Read once, here: the AUMID is needed by the UI thread (a click on the
         // title looks for the source window), and it must not touch WinRT
-        _sourceAppId = ReadSourceAppId(chosen);
+        _sourceAppId = chosen?.SourceAppId;
         if (chosen != null)
         {
-            // PlaybackInfoChanged is not needed here: Rewatch watches the state,
-            // and for all sessions at once
-            chosen.MediaPropertiesChanged += OnMediaPropertiesChanged;
-            chosen.TimelinePropertiesChanged += OnTimelineChanged;
+            chosen.MediaHandler = (sender, _) => OnActiveMediaPropertiesChanged(chosen, sender);
+            try { chosen.Session.MediaPropertiesChanged += chosen.MediaHandler; }
+            catch { chosen.MediaHandler = null; }
+
+            if (!chosen.Cache.HasTimeline)
+                TrySeedTimeline(chosen, chosen.Session);
         }
 
         Changed?.Invoke();
@@ -275,21 +351,70 @@ public sealed class MediaService
         catch { return null; }
     }
 
-    private void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args) =>
-        Changed?.Invoke();
+    private void OnActiveMediaPropertiesChanged(
+        WatchedSession entry, GlobalSystemMediaTransportControlsSession sender)
+    {
+        try
+        {
+            if (Volatile.Read(ref entry.Unsubscribed) != 0) return;
+
+            if (!entry.Cache.HasPlaybackState)
+                TrySeedPlayback(entry, sender);
+            if (!entry.Cache.HasTimeline)
+                TrySeedTimeline(entry, sender);
+
+            if (Volatile.Read(ref entry.Unsubscribed) == 0 && ReferenceEquals(_sessionEntry, entry))
+                Changed?.Invoke();
+        }
+        catch { }
+    }
 
     /// <summary>The state changed in any of the sessions - the choice has to
     /// be recomputed. The one being shown may have finished and become Stopped,
     /// while a stopped one may have started playing; the session list does not
     /// change, so SessionsChanged will not fire.</summary>
-    private void OnAnyPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
+    private void OnWatchedPlaybackInfoChanged(
+        WatchedSession entry, GlobalSystemMediaTransportControlsSession sender)
     {
-        WinRtThread.Post(PickSession);
-        Changed?.Invoke();
+        try
+        {
+            if (Volatile.Read(ref entry.Unsubscribed) != 0) return;
+
+            var pi = sender.GetPlaybackInfo();
+            if (pi != null)
+                entry.Cache.UpdatePlayback(MapPlaybackStatus(pi.PlaybackStatus));
+
+            if (!entry.Cache.HasTimeline)
+                TrySeedTimeline(entry, sender);
+
+            if (Volatile.Read(ref entry.Unsubscribed) != 0) return;
+            WinRtThread.Post(PickSession);
+            if (ReferenceEquals(_sessionEntry, entry))
+                Changed?.Invoke();
+        }
+        catch { }
     }
 
-    private void OnTimelineChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args) =>
-        TimelineChanged?.Invoke();
+    private void OnWatchedTimelineChanged(
+        WatchedSession entry, GlobalSystemMediaTransportControlsSession sender)
+    {
+        try
+        {
+            if (Volatile.Read(ref entry.Unsubscribed) != 0) return;
+
+            var tl = sender.GetTimelineProperties();
+            if (tl != null)
+                entry.Cache.UpdateTimeline(
+                    tl.Position, tl.EndTime - tl.StartTime, tl.LastUpdatedTime.UtcDateTime);
+
+            if (!entry.Cache.HasPlaybackState)
+                TrySeedPlayback(entry, sender);
+
+            if (Volatile.Read(ref entry.Unsubscribed) == 0 && ReferenceEquals(_sessionEntry, entry))
+                TimelineChanged?.Invoke();
+        }
+        catch { }
+    }
 
     private volatile string? _sourceAppId;
 
@@ -307,68 +432,27 @@ public sealed class MediaService
         catch { return false; }
     }
 
-    /// <summary>Quick timeline read (no track properties and no cover art).
-    /// Synchronous by contract - the window calls it from its own Task.Run -
-    /// but the WinRT part still happens on the WinRT thread.</summary>
-    public (TimeSpan Position, TimeSpan Duration, bool IsPlaying, DateTime PositionAtUtc)? GetTimeline()
-    {
-        var s = _session;
-        if (s == null) return null;
-        var job = WinRtThread.Run(() => ReadTimeline(s));
-        try { return job.Wait(3000) ? job.Result : null; }
-        catch { return null; }
-    }
-
-    private static (TimeSpan Position, TimeSpan Duration, bool IsPlaying, DateTime PositionAtUtc)?
-        ReadTimeline(GlobalSystemMediaTransportControlsSession s)
-    {
-        try
-        {
-            var tl = s.GetTimelineProperties();
-            var pi = s.GetPlaybackInfo();
-            // Do not show a finished session - a safety net in case the state
-            // change event never arrived and the choice was not recomputed
-            if (pi?.PlaybackStatus is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped
-                or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
-                return null;
-            return (tl?.Position ?? TimeSpan.Zero,
-                    tl != null ? tl.EndTime - tl.StartTime : TimeSpan.Zero,
-                    pi?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
-                    tl?.LastUpdatedTime.UtcDateTime ?? DateTime.UtcNow);
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <summary>Quick timeline read from the cached snapshot (no WinRT call).</summary>
+    public (TimeSpan Position, TimeSpan Duration, bool IsPlaying, DateTime PositionAtUtc)? GetTimeline() =>
+        _sessionEntry?.Cache.TryGetTimeline();
 
     public async Task<TrackInfo?> GetTrackAsync()
     {
-        var s = _session;
-        if (s == null) return null;
+        var entry = _sessionEntry;
+        if (entry == null || !entry.Cache.HasSomethingToShow) return null;
         return await WinRtThread.Run(() =>
         {
             try
             {
-                var pi = s.GetPlaybackInfo();
-                // The same safety net as in ReadTimeline: a listened-to voice
-                // message leaves the session in Stopped, and it does not need
-                // to be shown
-                if (pi?.PlaybackStatus is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped
-                    or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
+                if (!entry.Cache.HasSomethingToShow)
                     return null;
 
-                var props = WinRtThread.Await(s.TryGetMediaPropertiesAsync());
-                bool playing = pi?.PlaybackStatus ==
-                               GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                var props = WinRtThread.Await(entry.Session.TryGetMediaPropertiesAsync());
+                if (entry.Cache.TryGetTimeline() is not { } snapshot)
+                    return null;
 
-                var tl = s.GetTimelineProperties();
-                TimeSpan position = tl?.Position ?? TimeSpan.Zero;
-                TimeSpan duration = tl != null ? tl.EndTime - tl.StartTime : TimeSpan.Zero;
-                DateTime positionAt = tl?.LastUpdatedTime.UtcDateTime ?? DateTime.UtcNow;
-
-                return new TrackInfo(props?.Title ?? "", props?.Artist ?? "", playing,
-                    position, duration, positionAt);
+                return new TrackInfo(props?.Title ?? "", props?.Artist ?? "", snapshot.IsPlaying,
+                    snapshot.Position, snapshot.Duration, snapshot.PositionAtUtc);
             }
             catch (Exception ex)
             {
@@ -380,7 +464,7 @@ public sealed class MediaService
 
     public async Task<byte[]?> GetThumbnailAsync()
     {
-        var s = _session;
+        var s = _sessionEntry?.Session;
         if (s == null) return null;
         return await WinRtThread.Run(() =>
         {
@@ -410,7 +494,7 @@ public sealed class MediaService
     /// normal case here, not an error worth reporting.</summary>
     private Task Command(Action<GlobalSystemMediaTransportControlsSession> action)
     {
-        var s = _session;
+        var s = _sessionEntry?.Session;
         if (s == null) return Task.CompletedTask;
         return WinRtThread.Run(() => { try { action(s); } catch { } });
     }

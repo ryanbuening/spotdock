@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\SpotDock\AlbumAccentExtractor.cs" Link="Source\AlbumAccentExtractor.cs" />
     <Compile Include="..\..\src\SpotDock\Diag.cs" Link="Source\Diag.cs" />
     <Compile Include="..\..\src\SpotDock\FullscreenStateTracker.cs" Link="Source\FullscreenStateTracker.cs" />
+    <Compile Include="..\..\src\SpotDock\SessionSnapshotCache.cs" Link="Source\SessionSnapshotCache.cs" />
     <Compile Include="..\..\src\SpotDock\SpotifySessionMatcher.cs" Link="Source\SpotifySessionMatcher.cs" />
     <Compile Include="..\..\src\SpotDock\TextFadeTransition.cs" Link="Source\TextFadeTransition.cs" />
     <Compile Include="..\..\src\SpotDock\WidgetSettings.cs" Link="Source\WidgetSettings.cs" />
